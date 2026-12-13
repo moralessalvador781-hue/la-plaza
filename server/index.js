@@ -20,7 +20,7 @@ const PRICE_CARD = 98;     // tarjeta: comisión incluida, neto $89
 const PRICE_PROMO = 69;    // primeros 3 meses pagados: $69 transferencia
 const PRICE_PROMO_CARD = 76; // tarjeta promo: comisión incluida, neto $69
 const PROMO_MONTHS = 3;
-const TRIAL_DAYS = 2;      // 2 días gratis al registrarse, una sola vez
+const TRIAL_DAYS = 1;      // 1 día gratis (24 horas) al registrarse, una sola vez
 const priceFor = (u) => (u && (u.premium_payments || 0) >= PROMO_MONTHS)
   ? { price: PRICE, priceCard: PRICE_CARD, promo: false }
   : { price: PRICE_PROMO, priceCard: PRICE_PROMO_CARD, promo: true };
@@ -248,9 +248,9 @@ app.post("/api/auth/verify", async (req, res) => {
     const name = clean(req.body.name, 80);
     if (!name) return res.status(400).json({ error: "Falta tu nombre.", needProfile: true });
     user = (await q(`INSERT INTO users (email,name,city,birth_date,trial_started_at,premium_until)
-      VALUES ($1,$2,$3,$4,now(),now()+interval '2 days') RETURNING *`,
+      VALUES ($1,$2,$3,$4,now(),now()+interval '1 day') RETURNING *`,
       [email, name, clean(req.body.city, 80), birth])).rows[0];
-    await notify(user.id, "premium", "Tienes 2 días gratis de Premium. Al terminar, $69 al mes los primeros 3 meses, después $89.");
+    await notify(user.id, "premium", "Tienes 1 día gratis de Premium. Al terminar, $69 al mes los primeros 3 meses, después $89.");
   }
   if (user.suspended) return res.status(403).json({ error: "Tu cuenta está suspendida." });
   await q("UPDATE login_codes SET used=TRUE WHERE id=$1", [row.id]);
@@ -1804,7 +1804,7 @@ app.get("/api/rules", (_req, res) => res.json({ rules: [
   "Contenido de adultos: permitido entre adultos, siempre marcado como «contenido de adultos». Se muestra tapado: gratis puedes ver cada publicación por 1 segundo una sola vez; para seguir viendo, Premium.",
   "Prohibido siempre: contenido de menores de edad, contenido sin consentimiento de las personas que aparecen, y cualquier contenido ilegal. Quien lo suba pierde su cuenta de inmediato y el caso se reporta a las autoridades.",
   "Reporta lo que veas ilegal o sin consentimiento con el botón Reportar. Bloquea a quien no quieras ver.",
-  "Premium: 2 días gratis al registrarte (una sola vez por cuenta, sin tarjeta). Después $69 MXN al mes los primeros 3 meses y $89 al mes en adelante, por transferencia (concepto «plaza») o tarjeta con comisión incluida ($76 promo / $98 normal). Al vencer sin pago, se corta de inmediato.",
+  "Premium: 1 día gratis al registrarte (una sola vez por cuenta, sin tarjeta). Después $69 MXN al mes los primeros 3 meses y $89 al mes en adelante, por transferencia (concepto «plaza») o tarjeta con comisión incluida ($76 promo / $98 normal). Al vencer sin pago, se corta de inmediato.",
   "Creadoras: verifican su mayoría de edad con identificación y selfie (solo las ve el fundador). Cada suscripción y mensaje pagado se reparte 79% para la creadora y 21% para La Plaza. Los pagos llegan a La Plaza por transferencia y a cada creadora se le deposita su 79% a su CLABE.",
   "Swingers: parejas, chicas unicornio, chicos y cornudos conociéndose entre adultos. Regla de oro: todo con consentimiento de todas las partes; un «no» es no, sin discusión. Respeta los límites y reglas que cada perfil escribe.",
   "En Swingers y Citas es conocer gente, no contratar: prohibidos los servicios sexuales pagados y los anuncios de prostitución. Quien ofrezca o pida eso pierde su cuenta.",

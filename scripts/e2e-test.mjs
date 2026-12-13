@@ -18,7 +18,7 @@ async function register(email, name, birthDate = "1995-05-05", keepTrial = false
   const r1 = await c("/api/auth/request-code", { method: "POST", body: { email } });
   const r2 = await c("/api/auth/verify", { method: "POST",
     body: { email, code: r1.data.devCode, name, city: "Cancún", birthDate, acceptRules: true } });
-  // La prueba de 2 días gratis hace Premium a todo recien: para probar el modo
+  // La prueba de 1 día gratis hace Premium a todo recien: para probar el modo
   // gratis, el fundador la vence de inmediato salvo que se pida conservarla.
   if (founderClient && r2.data.user && !keepTrial)
     await founderClient(`/api/admin/users/${r2.data.user.id}/expire-trial`, { method: "POST", body: {} });
@@ -249,10 +249,12 @@ check("boost Premium ok", boostPrem.status === 200);
 const rewindPrem = await luis.c("/api/dating/rewind", { method: "POST", body: {} });
 check("retroceder Premium ok", rewindPrem.status === 200);
 
-// ---------- Prueba gratis 2 días + promo $69 x3 meses ----------
+// ---------- Prueba gratis 1 día + promo $69 x3 meses ----------
 const recien = await register("recien@test.mx", "Nuevo", "1995-05-05", true);
 const nuevoPrem = await recien.c("/api/premium");
-check("2 días gratis al registrarse, sin pagar", nuevoPrem.data.premium === true && nuevoPrem.data.trial === true && nuevoPrem.data.price === 69);
+check("1 día gratis al registrarse, sin pagar", nuevoPrem.data.premium === true && nuevoPrem.data.trial === true && nuevoPrem.data.price === 69);
+const horasPrueba = (new Date(nuevoPrem.data.premiumUntil) - Date.now()) / 3600000;
+check("la prueba dura 24 horas (1 día, no 2)", nuevoPrem.data.trialDays === 1 && horasPrueba > 23 && horasPrueba <= 24.1);
 const nuevoFeed = await recien.c("/api/feed");
 check("en prueba ve adultos sin límite", nuevoFeed.data.posts.find(p => p.id === adultPost.data.id)?.body === "solo adultos");
 await founderClient(`/api/admin/users/${recien.r2.data.user.id}/expire-trial`, { method: "POST", body: {} });
@@ -319,7 +321,7 @@ const sReport = await pareja.c("/api/reports", { method: "POST",
   body: { targetType: "user", targetId: cornudo.r2.data.user.id, reason: "prueba reporte swingers" } });
 check("reportar en swingers", sReport.status === 200);
 const appJs2 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
-check("cliente muestra Swingers y 2 días gratis", appJs2.includes("🔥 Swingers") && appJs2.includes("2 días gratis"));
+check("cliente muestra Swingers y 1 día gratis", appJs2.includes("🔥 Swingers") && appJs2.includes("1 día gratis"));
 
 // ---------- PWA descargable + sesión que no se cierra ----------
 const manifest = await fetch(BASE + "/manifest.webmanifest").then(r => r.json()).catch(() => ({}));

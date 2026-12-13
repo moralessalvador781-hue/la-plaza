@@ -136,7 +136,7 @@ async function render() {
 function loginView(msg = "") {
   shell(`<h1>La Plaza</h1><p>La red social de los adultos. Publica, haz amigos, únete a grupos y chatea.
     Sin la censura de las demás: el contenido de adultos va marcado y tapado; lo ves 1 segundo gratis y con Premium sin límite.</p>
-    <p><b>🎁 2 días gratis de Premium al registrarte</b>, sin tarjeta. Después, $69 al mes los primeros 3 meses y $89 en adelante.</p>
+    <p><b>🎁 1 día gratis de Premium al registrarte</b>, sin tarjeta. Después, $69 al mes los primeros 3 meses y $89 en adelante.</p>
     <p class="muted">Solo mayores de 18 años · <a href="#" onclick="rulesView();return false">Reglas</a></p>
     ${msg ? `<div class="error">${esc(msg)}</div>` : ""}
     <div class="card"><h2>Entrar o registrarte</h2>
@@ -150,7 +150,7 @@ function loginView(msg = "") {
       <input id="birth" type="date">
       <label class="check"><input type="checkbox" id="rules"><span>Soy mayor de 18 años y acepto las reglas:
       prohibido contenido de menores, sin consentimiento o ilegal. Quien lo suba pierde su cuenta y se reporta.</span></label>
-      <button style="width:100%" onclick="verify()">Entrar — 2 días gratis</button>
+      <button style="width:100%" onclick="verify()">Entrar — 1 día gratis</button>
     </div></div>
     ${installButton()}
     <p class="center muted"><a href="#" onclick="founderView();return false">Soy el fundador</a></p>`);
@@ -904,7 +904,7 @@ async function profileView() {
     ${isMe ? `
     ${installButton()}
     <div class="card"><h2>Premium: $69 al mes los primeros 3 meses, después $89</h2>
-    <p class="muted">Contenido de adultos sin límite, insignia, historias destacadas y sin anuncios. ${prem.trial ? "Estás en tus 2 días gratis." : me.premium ? "Ya lo tienes activo." : ""}</p>
+    <p class="muted">Contenido de adultos sin límite, insignia, historias destacadas y sin anuncios. ${prem.trial ? "Estás en tu día gratis." : me.premium ? "Ya lo tienes activo." : ""}</p>
     ${prem.clabe ? `<p>Transferencia: <b>$${prem.price || 69}</b> a la CLABE <b>${esc(prem.clabe)}</b>, concepto solo <b>plaza</b>.</p>
       <button class="ghost" onclick="navigator.clipboard.writeText('${esc(prem.clabe)}');alert('CLABE copiada')">Copiar CLABE</button>` : ""}
     ${prem.cardAvailable ? `<button onclick="payCard()">Pagar con tarjeta $${prem.priceCard || 76}</button>` : ""}

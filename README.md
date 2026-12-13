@@ -19,7 +19,7 @@ en la app y push web, PWA instalable, español, teléfono primero.
 - Nada de «sin censura al 100%».
 
 ## Dinero
-- **2 días gratis de Premium al registrarse** (solo 18+, una sola vez por
+- **1 día gratis de Premium al registrarse** (solo 18+, una sola vez por
   cuenta/correo, sin tarjeta); al terminar se corta solo.
 - Después **Premium $69 MXN/mes los primeros 3 meses pagados y $89 en
   adelante**: transferencia con concepto exacto **«plaza»** (CLABE visible,
