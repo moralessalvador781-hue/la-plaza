@@ -1,0 +1,84 @@
+// E2E local con PG_MEM=1 (base en memoria). Uso: PG_MEM=1 node server/index.js & node scripts/e2e-test.mjs
+const BASE = process.env.BASE || "http://localhost:3100";
+let pass = 0, fail = 0;
+const check = (name, cond) => { cond ? pass++ : fail++; console.log(`${cond ? "✓" : "✗"} ${name}`); };
+async function client() {
+  let cookie = "";
+  return async (path, opts = {}) => {
+    const r = await fetch(BASE + path, { method: opts.method || "GET",
+      headers: { "Content-Type": "application/json", cookie },
+      body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const set = r.headers.get("set-cookie"); if (set) cookie = set.split(";")[0];
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  };
+}
+async function register(email, name, birthDate = "1995-05-05") {
+  const c = await client();
+  const r1 = await c("/api/auth/request-code", { method: "POST", body: { email } });
+  const r2 = await c("/api/auth/verify", { method: "POST",
+    body: { email, code: r1.data.devCode, name, city: "Cancún", birthDate, acceptRules: true } });
+  return { c, r2 };
+}
+const health = await fetch(BASE + "/health").then(r => r.json());
+check("health", health.ok);
+
+const minor = await register("menor@test.mx", "Menor", "2015-01-01");
+check("registro rechaza menor de 18", minor.r2.status === 403);
+
+const ana = await register("ana@test.mx", "Ana");
+check("registro adulto ok", ana.r2.status === 200 && ana.r2.data.user.name === "Ana");
+const luis = await register("luis@test.mx", "Luis");
+check("segundo usuario ok", luis.r2.status === 200);
+
+const post = await ana.c("/api/posts", { method: "POST", body: { body: "Hola Plaza" } });
+check("publicar", post.status === 200);
+const adultPost = await ana.c("/api/posts", { method: "POST", body: { body: "solo adultos", adult: true } });
+check("publicar contenido de adultos marcado", adultPost.status === 200);
+
+let feed = await luis.c("/api/feed");
+const covered = feed.data.posts.find(p => p.id === adultPost.data.id);
+check("adulto tapado sin activar en ajustes", covered?.covered === true && covered.body === "");
+await luis.c("/api/me", { method: "POST", body: { name: "Luis", city: "Tulum", bio: "", adultContentOk: true } });
+feed = await luis.c("/api/feed");
+check("adulto visible tras activar", feed.data.posts.find(p => p.id === adultPost.data.id)?.body === "solo adultos");
+
+const like = await luis.c(`/api/posts/${post.data.id}/like`, { method: "POST", body: {} });
+check("me gusta", like.data.likes === 1);
+const comment = await luis.c(`/api/posts/${post.data.id}/comments`, { method: "POST", body: { body: "¡Hola!" } });
+check("comentario", comment.status === 200);
+const share = await luis.c(`/api/posts/${post.data.id}/share`, { method: "POST", body: {} });
+check("compartir", share.status === 200);
+
+const anaId = ana.r2.data.user.id, luisId = luis.r2.data.user.id;
+const msgBefore = await luis.c(`/api/messages/${anaId}`, { method: "POST", body: { body: "hola" } });
+check("mensaje sin amistad bloqueado", msgBefore.status === 403);
+await luis.c(`/api/friends/${anaId}/request`, { method: "POST", body: {} });
+await ana.c(`/api/friends/${luisId}/accept`, { method: "POST", body: {} });
+const msg = await luis.c(`/api/messages/${anaId}`, { method: "POST", body: { body: "hola Ana" } });
+check("mensaje entre amigos", msg.status === 200);
+
+const group = await ana.c("/api/groups", { method: "POST", body: { name: "Cancún 18+", description: "grupo" } });
+check("crear grupo", group.status === 200);
+await luis.c(`/api/groups/${group.data.id}/join`, { method: "POST", body: {} });
+const gpost = await luis.c("/api/posts", { method: "POST", body: { body: "en el grupo", groupId: group.data.id } });
+check("publicar en grupo", gpost.status === 200);
+
+const story = await ana.c("/api/stories", { method: "POST", body: { body: "mi historia" } });
+check("historia 24 h", story.status === 200);
+
+const report = await luis.c("/api/reports", { method: "POST",
+  body: { targetType: "post", targetId: post.data.id, reason: "prueba de reporte" } });
+check("reporte", report.status === 200);
+feed = await luis.c("/api/feed");
+check("reportado pasa a revisión tapado (adulto)", feed.data.posts.find(p => p.id === post.data.id)?.adult === true);
+
+const premium = await ana.c("/api/premium");
+check("premium $89 / tarjeta $98 / concepto plaza",
+  premium.data.price === 89 && premium.data.priceCard === 98 && premium.data.concept === "plaza");
+
+const founderClaim = await (await client())("/api/founder/claim",
+  { method: "POST", body: { code: process.env.FOUNDER_CLAIM_CODE || "test-founder", email: "fundador@test.mx", pin: "1234" } });
+check("fundador reclama acceso total", founderClaim.status === 200 && founderClaim.data.user.founder === true);
+
+console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
+process.exit(fail ? 1 : 0);

@@ -1,0 +1,59 @@
+# La Plaza — red social solo para mayores de 18 años
+
+Red social tipo Facebook, propia: muro público y de amigos, publicaciones
+con foto/video, me gusta, comentarios, compartir, historias 24 h, grupos,
+amigos (solicitud/aceptar), mensajes privados entre amigos, notificaciones
+en la app y push web, PWA instalable, español, teléfono primero.
+
+## Reglas firmes (acordadas)
+- **Solo 18+**: registro correo + código con fecha de nacimiento obligatoria;
+  el servidor rechaza menores de 18. Aceptación de reglas al registrarse.
+- **Contenido de adultos** permitido entre adultos, siempre marcado: se
+  muestra tapado y solo lo ven cuentas 18+ que lo activen en ajustes.
+  Contenido sin marcar reportado pasa a revisión (queda tapado).
+- **Lo ilegal se bloquea**: menores, contenido sin consentimiento y delitos.
+  Reportar publicación/comentario/cuenta, bloquear usuario, cola de revisión
+  y suspensión/borrado en el panel del fundador, registro de reportes.
+- Nada de «sin censura al 100%».
+
+## Dinero
+- Gratis para usar. **Premium $89 MXN/mes**: transferencia $89 con concepto
+  exacto **«plaza»** (CLABE visible, detección SPEI por Gmail), tarjeta **$98**
+  (comisión incluida, neto $89) por Stripe Checkout + webhook.
+- Todo automático, sin aprobación: al detectarse el pago se activa solo;
+  **al vencer sin pago se corta de inmediato** (barrido cada minuto y
+  `/api/cron/sweep` para UptimeRobot).
+- Fundador: acceso total gratis de por vida. Reclamar con `FOUNDER_CLAIM_CODE`
+  y crear PIN; sesión ~10 años, sin claves en su teléfono.
+
+## Correr local
+```sh
+npm install
+PG_MEM=1 FOUNDER_CLAIM_CODE=test-founder PORT=3100 node server/index.js
+BASE=http://localhost:3100 npm run test:e2e
+```
+`PG_MEM=1` usa base en memoria solo para pruebas. En producción va
+`DATABASE_URL` de Neon; el esquema se crea solo al arrancar.
+
+## Despliegue (lo hace el agente principal con navegador)
+1. Crear repo `la-plaza` y subir este código (sin `node_modules`).
+2. Neon: proyecto/base nueva `la-plaza`; copiar `DATABASE_URL` (pooled).
+3. Render: New → Blueprint con `render.yaml` (servicio `la-plaza`, plan Free).
+   Si el subdominio está ocupado, ajustar `PUBLIC_BASE_URL`.
+4. Environment: copiar de `ejercicio-y-nutricion` Stripe, `PAYMENT_CLABE`,
+   Gmail y Brevo; generar `FOUNDER_CLAIM_CODE`, `CRON_SECRET` y llaves VAPID
+   nuevas (`npx web-push generate-vapid-keys`).
+5. Stripe: webhook a `https://<dominio>/webhooks/stripe`
+   (`checkout.session.completed`) y guardar `STRIPE_WEBHOOK_SECRET`.
+6. UptimeRobot: `/health` cada 5 min y `/api/cron/sweep?secret=<CRON_SECRET>`.
+7. Entregar a Salvador el código de fundador para que cree su PIN.
+
+## Variables de entorno
+Ver `.env.example` (solo nombres). Nunca subir valores al repo ni al chat.
+
+## Notas
+- Media: foto máx. 5 MB, video máx. 25 MB, guardada en Postgres (base64) y
+  servida con sesión; la de adultos exige ajuste activado. Para crecer,
+  mover a Backblaze B2 como Ejercicio y Nutrición.
+- El webhook de Stripe valida firma cuando el cuerpo llega crudo; el barrido
+  y el registro de pagos evitan activaciones dobles (referencia única).
