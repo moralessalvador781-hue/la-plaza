@@ -173,5 +173,43 @@ check("saldo en cero tras pagarle", mine3.data.balance.available === 0 && mine3.
 const sweepRes = await fetch(BASE + "/api/cron/sweep").then(r => r.json()).catch(() => ({}));
 check("barrido de vencimientos corre", typeof sweepRes.expiredCreatorSubs === "number");
 
+// ---------- Citas mundial, México al frente, GPS ----------
+const diego = await register("diego@test.mx", "Diego");
+const vale = await register("vale@test.mx", "Vale");
+await diego.c("/api/dating/me", { method: "POST", body: { name: "Diego", gender: "hombre", lookingFor: "mujer",
+  bio: "de Cancún", country: "México", state: "Quintana Roo", city: "Cancún", lat: 21.1619, lng: -86.8515 } });
+await vale.c("/api/dating/me", { method: "POST", body: { name: "Vale", gender: "mujer", lookingFor: "hombre",
+  bio: "de Playa", country: "México", state: "Quintana Roo", city: "Playa del Carmen", lat: 20.6296, lng: -87.0739,
+  photoAdult: true, dataUrl: png } });
+const disc = await diego.c("/api/dating/discover");
+const valeCard = disc.data.profiles.find(p => p.name === "Vale");
+check("citas descubre cercana con distancia GPS", !!valeCard && valeCard.distanceKm > 50 && valeCard.distanceKm < 90);
+check("foto adultos citas tapada", valeCard.covered === true && valeCard.photoMediaId === null);
+const dprev = await diego.c(`/api/dating/preview/${valeCard.previewMediaId}`, { method: "POST", body: {} });
+check("previa citas 1 segundo", dprev.status === 200 && dprev.data.previewSeconds === 1);
+const dprev2 = await diego.c(`/api/dating/preview/${valeCard.previewMediaId}`, { method: "POST", body: {} });
+check("previa citas segunda vez paga Premium", dprev2.status === 402);
+await vale.c("/api/dating/swipe", { method: "POST", body: { targetId: diego.r2.data.user.id, action: "like" } });
+const likesFree = await diego.c("/api/dating/likes");
+check("gratis likes tapados sin identidad", likesFree.data.count === 1 && likesFree.data.likes[0].blurred === true && !likesFree.data.likes[0].name);
+const swipeMatch = await diego.c("/api/dating/swipe", { method: "POST", body: { targetId: vale.r2.data.user.id, action: "like" } });
+check("match citas", swipeMatch.data.match === true);
+const dchat = await diego.c(`/api/dating/chat/${vale.r2.data.user.id}`, { method: "POST", body: { body: "hola Vale" } });
+check("chat entre match", dchat.status === 200);
+const noMatch = await register("solo@test.mx", "Solo");
+await noMatch.c("/api/dating/me", { method: "POST", body: { name: "Solo", gender: "hombre", country: "Colombia", city: "Bogotá" } });
+const chatNo = await noMatch.c(`/api/dating/chat/${vale.r2.data.user.id}`, { method: "POST", body: { body: "hola" } });
+check("chat sin match bloqueado", chatNo.status === 403);
+const boostFree = await diego.c("/api/dating/boost", { method: "POST", body: {} });
+check("boost gratis bloqueado Premium", boostFree.status === 402);
+const passFree = await diego.c("/api/dating/settings", { method: "POST", body: { passportCountry: "Colombia" } });
+check("pasaporte gratis bloqueado Premium", passFree.status === 402);
+// Premium desbloquea citas: Luis ya es Premium
+await luis.c("/api/dating/me", { method: "POST", body: { name: "Luis", gender: "hombre", lookingFor: "todos", country: "México", city: "Tulum" } });
+const boostPrem = await luis.c("/api/dating/boost", { method: "POST", body: {} });
+check("boost Premium ok", boostPrem.status === 200);
+const rewindPrem = await luis.c("/api/dating/rewind", { method: "POST", body: {} });
+check("retroceder Premium ok", rewindPrem.status === 200);
+
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);

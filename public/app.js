@@ -14,15 +14,15 @@ function shell(inner) {
   app.innerHTML = `<div class="top"><div class="logo">La <span>Plaza</span></div>
     <div class="muted">${me ? esc(me.name) + (me.premium ? ' <span class="badge">PREMIUM</span>' : "") : "Solo 18+"}</div></div>
     <div class="wrap">${inner}</div>
-    ${me ? `<nav class="nav">${[["feed","🏠 Muro"],["creators","🔞 Creadoras"],["people","👥 Gente"],["groups","🧑‍🤝‍🧑 Grupos"],["messages","💬 Mensajes"],["alerts","🔔 Avisos"],["profile","👤 Perfil"]]
+    ${me ? `<nav class="nav">${[["feed","🏠 Muro"],["dating","💘 Citas"],["creators","🔞 Creadoras"],["people","👥 Gente"],["groups","🧑‍🤝‍🧑 Grupos"],["messages","💬 Mensajes"],["alerts","🔔 Avisos"],["profile","👤 Perfil"]]
       .map(([v,l]) => `<button class="${view===v?"on":""}" onclick="go('${v}')">${l}</button>`).join("")}</nav>` : ""}`;
 }
-window.go = v => { view = v; chatWith = null; groupOpen = null; render(); };
+window.go = v => { view = v; chatWith = null; groupOpen = null; datingChat = null; render(); };
 
 async function render() {
   try { if (!me) me = (await api("/api/me")).user; } catch { me = null; }
   if (!me) return loginView();
-  ({ feed: feedView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
+  ({ feed: feedView, dating: datingView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
      alerts: alertsView, profile: profileView }[view] || feedView)();
 }
 
@@ -412,3 +412,155 @@ window.unlockMsg = async id => {
 
 window.verifyCreator = async (id, approve) => { await api(`/api/admin/creators/${id}/verify`, { method: "POST", body: { approve } }); render(); };
 window.markPayoutPaid = async id => { if (confirm("¿Ya le depositaste a su CLABE?")) { await api(`/api/admin/payouts/${id}/paid`, { method: "POST", body: {} }); render(); } };
+
+// ---------- Citas: todo el mundo, México al frente, GPS ----------
+const MX_STATES = ["Quintana Roo","Yucatán","Campeche","Ciudad de México","Estado de México","Jalisco","Nuevo León","Puebla","Veracruz","Guanajuato","Querétaro","Chihuahua","Baja California","Sonora","Sinaloa","Coahuila","Tamaulipas","Michoacán","Oaxaca","Chiapas","Guerrero","Hidalgo","Morelos","Tlaxcala","Aguascalientes","Baja California Sur","Colima","Durango","Nayarit","San Luis Potosí","Tabasco","Zacatecas"];
+const COUNTRIES = ["México","Estados Unidos","Colombia","Argentina","España","Chile","Perú","Venezuela","Ecuador","Guatemala","Cuba","República Dominicana","Bolivia","Honduras","Paraguay","El Salvador","Nicaragua","Costa Rica","Panamá","Uruguay","Puerto Rico","Brasil","Canadá","Otro país"];
+let datingChat = null, gpsCoords = null;
+async function datingView() {
+  if (datingChat) return datingChatView();
+  const meD = await api("/api/dating/me");
+  if (!meD.profile) return datingProfileForm(null);
+  const [disc, likes, matches] = await Promise.all([
+    api("/api/dating/discover"), api("/api/dating/likes"), api("/api/dating/matches")]);
+  shell(`<h2>💘 Citas</h2>
+    <p class="muted">Gente cercana primero, con tu GPS. México al frente y abierto para todo el mundo. Solo 18+.
+    ${disc.premium ? "Premium: sin límite, ves quién te dio like, Boost, pasaporte e incógnito."
+      : `Gratis: te quedan ${disc.swipesLeft} perfiles hoy y 1 Super Like. Premium $89 desbloquea todo.`}</p>
+    <div class="row"><button class="ghost small" onclick="datingProfileForm(${JSON.stringify(meD.raw).replace(/"/g,"&quot;")})">Mi perfil de citas</button>
+    <button class="ghost small" onclick="useGps()">📍 Usar mi GPS</button>
+    <button class="ghost small" onclick="datingBoost()">🚀 Boost</button>
+    <button class="ghost small" onclick="datingRewind()">↩ Retroceder</button></div>
+    <div class="card"><h3>Quién te dio like (${likes.count})</h3>
+    ${likes.likes.map(l => l.blurred ? `<p class="muted">🔒 ${esc(l.label)}</p>`
+      : `<div class="row">${avatar(l.name, l.photoMediaId)}<div class="grow"><b>${esc(l.name)}, ${l.age}</b>
+         <div class="muted">${esc(l.city)}, ${esc(l.country)}${l.super ? " · ⭐ Super Like" : ""}</div></div>
+         <button class="small" onclick="datingSwipe(${l.userId},'like')">❤️ Match</button></div>`).join("")
+      || '<p class="muted">Todavía nadie. Desliza y haz match.</p>'}
+    ${likes.premium ? "" : '<button class="small" onclick="go(\'profile\')">Premium $89: ver quién</button>'}</div>
+    <div class="card"><h3>Pasaporte e incógnito ${disc.premium ? "" : "(Premium)"}</h3>
+      <select id="passCountry">${COUNTRIES.map(c => `<option>${c}</option>`).join("")}</select>
+      <input id="passCity" placeholder="Ciudad (ej. Cancún, Playa del Carmen, Tulum, CDMX)">
+      <label class="check"><input type="checkbox" id="incognito"><span>Incógnito: solo me ve quien ya me dio like</span></label>
+      <button class="ghost small" onclick="datingSettings()">Guardar</button></div>
+    <h3>Descubrir</h3>
+    ${disc.profiles.map(datingCard).join("") || '<div class="card muted">No hay perfiles nuevos cerca. Prueba el pasaporte o invita gente.</div>'}
+    <h3>Tus matches (${matches.matches.length})</h3>
+    ${matches.matches.map(m => `<div class="card row">${avatar(m.name, m.photoMediaId)}
+      <div class="grow"><b>${esc(m.name)}, ${m.age}</b><div class="muted">${esc(m.city)}, ${esc(m.country)}</div></div>
+      <button class="small" onclick="openDatingChat(${m.userId},'${esc(m.name)}')">Chat</button></div>`).join("")
+      || '<div class="card muted">Sin matches todavía.</div>'}`);
+}
+function datingCard(p) {
+  const photo = p.covered
+    ? (p.previewUsed ? `<div class="covered">🔞 Foto de adultos<br><b>Premium $89 para seguir viendo</b><br>
+        <button class="small" onclick="go('profile')">Pagar Premium $89</button></div>`
+      : `<div class="covered">🔞 Foto de adultos<br>
+        <button class="small" data-media="${p.previewMediaId}" onclick="datingPreview(this,${p.userId})">Vista previa de 1 segundo</button>
+        <div class="muted">Una sola vez. Después, Premium $89.</div></div>`)
+    : p.photoMediaId ? `<img class="post-media" src="/media/${p.photoMediaId}" alt="">` : "";
+  return `<article class="card">${photo}
+    <h3>${esc(p.name)}, ${p.age} ${p.boosted ? "🚀" : ""}</h3>
+    <div class="muted">📍 ${esc(p.city)}${p.state ? ", " + esc(p.state) : ""}, ${esc(p.country)}${p.distanceKm != null ? ` · a ${p.distanceKm} km` : ""}</div>
+    <p>${esc(p.bio)}</p><div class="muted">${esc(p.interests)}</div>
+    <div class="actions">
+      <button class="ghost" onclick="datingSwipe(${p.userId},'pass')">✖ Pasar</button>
+      <button onclick="datingSwipe(${p.userId},'like')">❤️ Me gusta</button>
+      <button class="ghost" onclick="datingSwipe(${p.userId},'super')">⭐ Super Like</button>
+      <button class="ghost small" onclick="reportTarget('user',${p.userId})">🚩</button>
+      <button class="ghost small" onclick="blockUser(${p.userId})">Bloquear</button>
+    </div></article>`;
+}
+window.datingPreview = async (btn, userId) => {
+  // La previa se pide por media; el servidor guarda el uso único.
+  const card = btn.closest("article");
+  try {
+    const mediaId = btn.dataset.media;
+    if (!mediaId) { alert("Actualiza la página para ver la previa."); return; }
+    const d = await api(`/api/dating/preview/${mediaId}`, { method: "POST", body: {} });
+    card.querySelector(".covered").outerHTML = `<img class="post-media" src="/media/${d.mediaId}" alt="">`;
+    if (!d.unlimited) setTimeout(() => render(), 1000);
+  } catch (e) { alert(e.message); render(); }
+};
+function datingProfileForm(raw) {
+  const r = raw || {};
+  shell(`<h2>💘 Tu perfil de citas</h2>
+    <p class="muted">Solo mayores de 18. Tu ubicación por GPS se redondea a ~1 km, nunca exacta. México al frente; si eres de otro país, elígelo abajo.</p>
+    <div class="card">
+    <input id="dName" placeholder="Tu nombre" value="${esc(r.display_name || me.name)}">
+    <select id="dGender"><option value="">Soy…</option>${["mujer","hombre","otro"].map(g => `<option ${r.gender===g?"selected":""}>${g}</option>`).join("")}</select>
+    <select id="dLooking"><option value="todos">Busco: todos</option>${["mujer","hombre","otro"].map(g => `<option value="${g}" ${r.looking_for===g?"selected":""}>Busco: ${g}</option>`).join("")}</select>
+    <textarea id="dBio" placeholder="Cuéntate en una línea">${esc(r.bio || "")}</textarea>
+    <input id="dInterests" placeholder="Intereses: playa, música, gym…" value="${esc(r.interests || "")}">
+    <label class="muted">País</label>
+    <select id="dCountry">${COUNTRIES.map(c => `<option ${(r.country||"México")===c?"selected":""}>${c}</option>`).join("")}</select>
+    <label class="muted">Estado (México)</label>
+    <select id="dState"><option value="">Elige tu estado</option>${MX_STATES.map(s => `<option ${r.state===s?"selected":""}>${s}</option>`).join("")}</select>
+    <input id="dCity" placeholder="Ciudad: Cancún, Playa del Carmen, Tulum, CDMX…" value="${esc(r.city || me.city || "")}">
+    <button class="ghost" onclick="useGps(true)">📍 Usar mi GPS (recomendado)</button>
+    <div id="gpsMsg" class="muted">${r.lat ? "GPS guardado (redondeado ~1 km)." : "Sin GPS: te ubicamos por tu ciudad."}</div>
+    <label class="muted">Foto de citas</label><input id="dPhoto" type="file" accept="image/*">
+    <label class="check"><input type="checkbox" id="dAdult"><span>🔞 Mi foto es contenido de adultos (tapada: previa de 1 segundo, luego Premium)</span></label>
+    <button style="width:100%" onclick="saveDatingProfile()">Guardar y descubrir gente</button></div>`);
+}
+window.useGps = (inForm) => {
+  if (!navigator.geolocation) return alert("Tu teléfono no dio GPS. Elige tu ciudad a mano.");
+  navigator.geolocation.getCurrentPosition(async pos => {
+    gpsCoords = { lat: Math.round(pos.coords.latitude * 100) / 100, lng: Math.round(pos.coords.longitude * 100) / 100 };
+    const msg = document.getElementById("gpsMsg");
+    if (msg) msg.textContent = "📍 GPS listo (redondeado ~1 km, nunca exacto).";
+    if (!inForm) { await api("/api/dating/me", { method: "POST", body: { ...gpsCoords } }).catch(() => {}); render(); }
+  }, () => alert("No diste permiso de GPS. Elige tu ciudad a mano, no pasa nada."),
+  { enableHighAccuracy: false, timeout: 8000 });
+};
+window.saveDatingProfile = async () => {
+  try { const f = document.getElementById("dPhoto").files[0];
+    await api("/api/dating/me", { method: "POST", body: {
+      name: document.getElementById("dName").value, gender: document.getElementById("dGender").value,
+      lookingFor: document.getElementById("dLooking").value, bio: document.getElementById("dBio").value,
+      interests: document.getElementById("dInterests").value, country: document.getElementById("dCountry").value,
+      state: document.getElementById("dState").value, city: document.getElementById("dCity").value,
+      photoAdult: document.getElementById("dAdult").checked,
+      ...(gpsCoords || {}), dataUrl: f ? await fileToDataUrl(f) : null } });
+    render();
+  } catch (e) { alert(e.message); }
+};
+window.datingSwipe = async (id, action) => {
+  try { const d = await api("/api/dating/swipe", { method: "POST", body: { targetId: id, action } });
+    if (d.match) alert("¡Match! Ya pueden chatear 💘");
+    render();
+  } catch (e) { alert(e.message); if (e.data?.price) go("profile"); }
+};
+window.datingBoost = async () => { try { const d = await api("/api/dating/boost", { method: "POST", body: {} }); alert(d.message); render(); } catch (e) { alert(e.message); } };
+window.datingRewind = async () => { try { await api("/api/dating/rewind", { method: "POST", body: {} }); render(); } catch (e) { alert(e.message); } };
+window.datingSettings = async () => { try { await api("/api/dating/settings", { method: "POST", body: {
+  passportCountry: document.getElementById("passCountry").value, passportCity: document.getElementById("passCity").value,
+  incognito: document.getElementById("incognito").checked } }); alert("Guardado."); render(); } catch (e) { alert(e.message); } };
+window.openDatingChat = (id, name) => { datingChat = { id, name }; view = "dating"; render(); };
+async function datingChatView() {
+  const d = await api(`/api/dating/chat/${datingChat.id}`);
+  shell(`<h2>💘 ${esc(datingChat.name)}</h2>
+    <button class="ghost small" onclick="datingChat=null;render()">← Volver a Citas</button>` +
+    d.messages.map(m => `<div class="msg ${m.mine ? "mine" : ""}">${esc(m.body)}
+      ${m.covered ? (m.previewUsed
+        ? `<div class="covered">🔞 Contenido de adultos<br><b>Premium $89 para seguir viendo</b></div>`
+        : `<div class="covered">🔞 Contenido de adultos<br>
+           <button class="small" data-media="${m.previewMediaId}" onclick="datingMsgPreview(this)">Vista previa de 1 segundo</button></div>`)
+        : m.mediaId ? (String(m.mediaMime).startsWith("video")
+          ? `<video class="post-media" src="/media/${m.mediaId}" controls playsinline></video>`
+          : `<img class="post-media" src="/media/${m.mediaId}" alt="">`) : ""}</div>`).join("") +
+    `<div class="card"><input id="dMsg" placeholder="Escribe un mensaje">
+     <input id="dMsgFile" type="file" accept="image/*,video/*">
+     <label class="check"><input type="checkbox" id="dMsgAdult"><span>🔞 Foto de adultos</span></label>
+     <button onclick="sendDatingMsg()">Enviar</button></div>`);
+}
+window.datingMsgPreview = async btn => {
+  try { const d = await api(`/api/dating/preview/${btn.dataset.media}`, { method: "POST", body: {} });
+    btn.closest(".covered").outerHTML = `<img class="post-media" src="/media/${d.mediaId}" alt="">`;
+    if (!d.unlimited) setTimeout(() => render(), 1000);
+  } catch (e) { alert(e.message); render(); }
+};
+window.sendDatingMsg = async () => { try { const f = document.getElementById("dMsgFile").files[0];
+  await api(`/api/dating/chat/${datingChat.id}`, { method: "POST", body: {
+    body: document.getElementById("dMsg").value, adult: document.getElementById("dMsgAdult").checked,
+    dataUrl: f ? await fileToDataUrl(f) : null } }); render(); } catch (e) { alert(e.message); } };

@@ -115,3 +115,30 @@ CREATE TABLE IF NOT EXISTS message_unlocks (
   message_id INT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   PRIMARY KEY (message_id, user_id));
+-- Citas dentro de La Plaza: todo el mundo, México al frente, GPS redondeado.
+CREATE TABLE IF NOT EXISTS dating_profiles (
+  user_id INT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  display_name TEXT NOT NULL DEFAULT '', gender TEXT NOT NULL DEFAULT '',
+  looking_for TEXT NOT NULL DEFAULT 'todos', bio TEXT NOT NULL DEFAULT '',
+  photo_media_id INT REFERENCES media(id), photo_adult BOOLEAN NOT NULL DEFAULT FALSE,
+  country TEXT NOT NULL DEFAULT 'México', state TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '',
+  lat DOUBLE PRECISION, lng DOUBLE PRECISION, interests TEXT NOT NULL DEFAULT '',
+  active BOOLEAN NOT NULL DEFAULT TRUE, incognito BOOLEAN NOT NULL DEFAULT FALSE,
+  boost_until TIMESTAMPTZ, boost_month TEXT NOT NULL DEFAULT '',
+  passport_country TEXT NOT NULL DEFAULT '', passport_city TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS dating_swipes (
+  swiper_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  action TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (swiper_id, target_id));
+CREATE TABLE IF NOT EXISTS dating_messages (
+  id SERIAL PRIMARY KEY, sender_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  recipient_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE, body TEXT NOT NULL DEFAULT '',
+  media_id INT REFERENCES media(id), adult BOOLEAN NOT NULL DEFAULT FALSE,
+  read_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS dating_previews (
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  media_id INT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+  previewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, media_id));

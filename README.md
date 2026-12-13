@@ -57,3 +57,20 @@ Ver `.env.example` (solo nombres). Nunca subir valores al repo ni al chat.
   mover a Backblaze B2 como Ejercicio y Nutrición.
 - El webhook de Stripe valida firma cuando el cuerpo llega crudo; el barrido
   y el registro de pagos evitan activaciones dobles (referencia única).
+
+## Creadoras (85/15) y Citas mundial
+- **Creadoras**: verificación 18+ con identificación + selfie (privadas, solo
+  fundador), precio mensual que ella elige (mín. $89), publicaciones solo
+  suscriptores con previa de 1 segundo una vez, mensajes pagados (PPV).
+  Cobro solo por transferencia a la CLABE de Salvador con concepto único
+  `plaza`+código (detección SPEI automática); tarjeta no (Stripe prohíbe
+  adultos). Reparto exacto: **85% creadora / 15% Salvador**. Ella pide su
+  pago a su CLABE y el fundador marca «Ya le pagué»; la app lleva la cuenta.
+  Corte inmediato al vencer sin pago.
+- **Citas dentro de La Plaza**: todo el mundo, México al frente (español,
+  estados y ciudades de México primero, precios en pesos). GPS con permiso
+  redondeado ~1 km, distancia «a X km», gente cercana primero; sin permiso,
+  ciudad a mano. Gratis 15 swipes/día y 1 Super Like, likes tapados sin
+  identidad; Premium $89 desbloquea todo (likes, Boost, pasaporte por
+  ciudad/país, incógnito, retroceder, sin límite). Match y chat entre
+  match, foto de adultos con previa de 1 segundo una vez y luego Premium.

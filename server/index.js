@@ -233,6 +233,11 @@ app.get("/media/:id", requireUser, async (req, res) => {
     const prev = await q(`SELECT 1 FROM adult_previews ap JOIN posts p ON p.id=ap.post_id
       WHERE ap.user_id=$1 AND p.media_id=$2 AND ap.previewed_at > now()-interval '3 seconds'`,
       [req.user.id, media.id]);
+    if (!prev.rows.length) {
+      const dp = await q(`SELECT 1 FROM dating_previews WHERE user_id=$1 AND media_id=$2
+        AND previewed_at > now()-interval '3 seconds'`, [req.user.id, media.id]);
+      if (dp.rows.length) prev.rows.push(1);
+    }
     if (!prev.rows.length)
       return res.status(402).json({ error: "Suscríbete a la creadora para seguir viendo.", previewUsed: true });
     }
@@ -696,6 +701,231 @@ app.post("/api/messages/:id/unlock", requireUser, async (req, res) => {
   const intent = await makeIntent(creator, req.user.id, "ppv", m.price_mxn, m.id);
   res.json({ ok: true, amount: intent.amount_mxn, concept: intent.concept, clabe: process.env.PAYMENT_CLABE || "",
     message: `Transfiere $${intent.amount_mxn} con concepto exacto ${intent.concept} y el mensaje se destapa solo.` });
+});
+
+// ---------- Citas (todo el mundo, México al frente, GPS redondeado) ----------
+const roundCoord = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : null; };
+const distanceKm = (a, b) => {
+  if (a?.lat == null || b?.lat == null) return null;
+  const R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
+  const h = Math.sin(dLat/2)**2 + Math.cos(a.lat*Math.PI/180) * Math.cos(b.lat*Math.PI/180) * Math.sin(dLng/2)**2;
+  return Math.round(2 * R * Math.asin(Math.sqrt(h)));
+};
+const myDating = async (uid) => (await q("SELECT * FROM dating_profiles WHERE user_id=$1", [uid])).rows[0];
+async function datingMatch(a, b) {
+  const r = await q(`SELECT COUNT(*)::int AS n FROM dating_swipes
+    WHERE action IN ('like','super') AND ((swiper_id=$1 AND target_id=$2) OR (swiper_id=$2 AND target_id=$1))`, [a, b]);
+  return r.rows[0].n >= 2;
+}
+async function datingProfileView(p, viewer, mine) {
+  const previewUsed = p.photo_media_id
+    ? (await q("SELECT 1 FROM dating_previews WHERE user_id=$1 AND media_id=$2", [viewer.id, p.photo_media_id])).rows.length > 0
+    : false;
+  const adultCovered = !!p.photo_adult && p.user_id !== viewer.id && !isPremium(viewer);
+  return { userId: p.user_id, name: p.display_name || p.name, age: ageOf(p.birth_date),
+    gender: p.gender, lookingFor: p.looking_for, bio: p.bio, interests: p.interests,
+    country: p.country, state: p.state, city: p.city,
+    distanceKm: distanceKm(mine, p), photoMediaId: adultCovered ? null : p.photo_media_id,
+    photoAdult: !!p.photo_adult, covered: adultCovered, previewUsed, previewMediaId: adultCovered ? p.photo_media_id : null,
+    boosted: !!(p.boost_until && new Date(p.boost_until) > new Date()) };
+}
+app.get("/api/dating/me", requireUser, async (req, res) => {
+  const p = await myDating(req.user.id);
+  res.json({ profile: p ? await datingProfileView({ ...p, name: req.user.name, birth_date: req.user.birth_date }, req.user, p) : null,
+    raw: p || null, premium: isPremium(req.user) });
+});
+app.post("/api/dating/me", requireUser, async (req, res) => {
+  try {
+    if (ageOf(req.user.birth_date) < 18) return res.status(403).json({ error: "Citas es solo para mayores de 18 años." });
+    let photoId = req.body.photoMediaId || null;
+    if (req.body.dataUrl) photoId = await saveMedia(req.user.id, req.body.dataUrl, req.body.photoAdult === true);
+    const lat = roundCoord(req.body.lat), lng = roundCoord(req.body.lng);
+    const vals = [req.user.id, clean(req.body.name, 80) || req.user.name, clean(req.body.gender, 20),
+      clean(req.body.lookingFor, 20) || "todos", clean(req.body.bio, 500), photoId,
+      req.body.photoAdult === true, clean(req.body.country, 60) || "México", clean(req.body.state, 60),
+      clean(req.body.city, 60) || req.user.city, lat, lng, clean(req.body.interests, 300)];
+    const p = (await q(`INSERT INTO dating_profiles
+      (user_id,display_name,gender,looking_for,bio,photo_media_id,photo_adult,country,state,city,lat,lng,interests)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+      ON CONFLICT (user_id) DO UPDATE SET display_name=$2,gender=$3,looking_for=$4,bio=$5,
+        photo_media_id=COALESCE($6,dating_profiles.photo_media_id),photo_adult=$7,country=$8,state=$9,city=$10,
+        lat=COALESCE($11,dating_profiles.lat),lng=COALESCE($12,dating_profiles.lng),interests=$13,active=TRUE
+      RETURNING *`, vals)).rows[0];
+    res.json({ ok: true, profile: p });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get("/api/dating/discover", requireUser, async (req, res) => {
+  const mine = await myDating(req.user.id);
+  if (!mine) return res.json({ needProfile: true, profiles: [] });
+  const blocked = await blockedIds(req.user.id);
+  const premium = isPremium(req.user);
+  const passportCountry = premium ? (req.query.passportCountry || mine.passport_country || "") : "";
+  const passportCity = premium ? (req.query.passportCity || mine.passport_city || "") : "";
+  const rows = (await q(`SELECT d.*, u.name, u.birth_date FROM dating_profiles d
+    JOIN users u ON u.id=d.user_id
+    WHERE d.active=TRUE AND u.suspended=FALSE AND d.user_id<>$1 AND d.user_id NOT IN ${notIn(blocked)}
+      AND d.user_id NOT IN (SELECT target_id FROM dating_swipes WHERE swiper_id=$1)
+      AND (d.incognito=FALSE OR d.user_id IN (SELECT swiper_id FROM dating_swipes WHERE target_id=$1 AND action IN ('like','super')))
+    ORDER BY (d.boost_until>now()) DESC, d.created_at DESC LIMIT 200`, [req.user.id])).rows;
+  let list = rows.filter(p => {
+    const age = ageOf(p.birth_date);
+    if (age < 18) return false;
+    if (mine.looking_for && mine.looking_for !== "todos" && p.gender && p.gender !== mine.looking_for) return false;
+    if (req.query.gender && req.query.gender !== "todos" && p.gender !== req.query.gender) return false;
+    if (req.query.minAge && age < Number(req.query.minAge)) return false;
+    if (req.query.maxAge && age > Number(req.query.maxAge)) return false;
+    if (passportCountry && p.country !== passportCountry) return false;
+    if (passportCity && p.city.toLowerCase() !== String(passportCity).toLowerCase()) return false;
+    if (!passportCountry && req.query.country && p.country !== req.query.country) return false;
+    if (req.query.state && p.state !== req.query.state) return false;
+    if (req.query.city && p.city.toLowerCase() !== String(req.query.city).toLowerCase()) return false;
+    const dist = distanceKm(mine, p);
+    if (req.query.maxKm && dist != null && dist > Number(req.query.maxKm)) return false;
+    return true;
+  });
+  // Cercana primero (GPS), luego México al frente, luego el mundo.
+  list.sort((a, b) => {
+    const da = distanceKm(mine, a), db = distanceKm(mine, b);
+    const boost = (b.boost_until > new Date()) - (a.boost_until > new Date());
+    if (boost) return boost;
+    if (da != null && db != null && da !== db) return da - db;
+    if (da != null && db == null) return -1;
+    if (da == null && db != null) return 1;
+    const mx = (b.country === "México") - (a.country === "México");
+    if (mx) return mx;
+    return new Date(b.created_at) - new Date(a.created_at);
+  });
+  const today = (await q(`SELECT COUNT(*)::int AS n,
+      COALESCE(SUM(CASE WHEN action='super' THEN 1 ELSE 0 END),0)::int AS supers
+    FROM dating_swipes WHERE swiper_id=$1 AND created_at>=$2`, [req.user.id, new Date().toISOString().slice(0,10)])).rows[0];
+  const profiles = [];
+  for (const p of list.slice(0, 30)) profiles.push(await datingProfileView(p, req.user, mine));
+  res.json({ profiles, premium, swipesToday: today.n, supersToday: today.supers,
+    swipesLeft: premium ? null : Math.max(0, 15 - today.n) });
+});
+app.post("/api/dating/swipe", requireUser, async (req, res) => {
+  const targetId = Number(req.body.targetId), action = clean(req.body.action, 10);
+  if (!["like", "pass", "super"].includes(action) || !targetId)
+    return res.status(400).json({ error: "Acción no válida." });
+  const premium = isPremium(req.user);
+  const today = (await q(`SELECT COUNT(*)::int AS n,
+      COALESCE(SUM(CASE WHEN action='super' THEN 1 ELSE 0 END),0)::int AS supers
+    FROM dating_swipes WHERE swiper_id=$1 AND created_at>=$2`, [req.user.id, new Date().toISOString().slice(0,10)])).rows[0];
+  if (!premium && today.n >= 15)
+    return res.status(402).json({ error: "Se acabaron tus 15 perfiles de hoy. Premium $89: sin límite.", price: PRICE });
+  if (!premium && action === "super" && today.supers >= 1)
+    return res.status(402).json({ error: "Tu Super Like de hoy ya se usó. Premium $89: más Super Likes.", price: PRICE });
+  await q(`INSERT INTO dating_swipes (swiper_id,target_id,action) VALUES ($1,$2,$3)
+    ON CONFLICT (swiper_id,target_id) DO UPDATE SET action=$3, created_at=now()`,
+    [req.user.id, targetId, action]);
+  let match = false;
+  if (action !== "pass" && await datingMatch(req.user.id, targetId)) {
+    match = true;
+    await notify(targetId, "dating", `¡Match con ${req.user.name}! Ya pueden chatear en Citas.`);
+    await notify(req.user.id, "dating", "¡Tienes un match nuevo en Citas!");
+  } else if (action === "super") {
+    await notify(targetId, "dating", "Alguien te mandó un Super Like en Citas ⭐");
+  }
+  res.json({ ok: true, match });
+});
+app.post("/api/dating/rewind", requireUser, async (req, res) => {
+  if (!isPremium(req.user)) return res.status(402).json({ error: "Retroceder es Premium $89.", price: PRICE });
+  const last = (await q("SELECT * FROM dating_swipes WHERE swiper_id=$1 ORDER BY created_at DESC LIMIT 1", [req.user.id])).rows[0];
+  if (last) await q("DELETE FROM dating_swipes WHERE swiper_id=$1 AND target_id=$2", [req.user.id, last.target_id]);
+  res.json({ ok: true, targetId: last?.target_id || null });
+});
+app.get("/api/dating/likes", requireUser, async (req, res) => {
+  const mine = await myDating(req.user.id);
+  const rows = (await q(`SELECT d.*, u.name, u.birth_date, s.action FROM dating_swipes s
+    JOIN dating_profiles d ON d.user_id=s.swiper_id JOIN users u ON u.id=d.user_id
+    WHERE s.target_id=$1 AND s.action IN ('like','super') AND u.suspended=FALSE
+      AND s.swiper_id NOT IN (SELECT target_id FROM dating_swipes WHERE swiper_id=$1)
+    ORDER BY s.created_at DESC LIMIT 50`, [req.user.id])).rows;
+  if (!isPremium(req.user))
+    return res.json({ count: rows.length, premium: false,
+      likes: rows.map(() => ({ blurred: true, label: "Alguien te dio like 🔒 Premium $89 para ver quién" })) });
+  const likes = [];
+  for (const p of rows) likes.push({ ...(await datingProfileView(p, req.user, mine)), super: p.action === "super" });
+  res.json({ count: rows.length, premium: true, likes });
+});
+app.post("/api/dating/boost", requireUser, async (req, res) => {
+  if (!isPremium(req.user)) return res.status(402).json({ error: "Boost es Premium $89.", price: PRICE });
+  const month = new Date().toISOString().slice(0, 7);
+  const mine = await myDating(req.user.id);
+  if (!mine) return res.status(400).json({ error: "Crea tu perfil de citas primero." });
+  if (mine.boost_month === month && !(mine.boost_until && new Date(mine.boost_until) > new Date()))
+    return res.status(400).json({ error: "Ya usaste tu Boost gratis de este mes." });
+  await q("UPDATE dating_profiles SET boost_until=now()+interval '30 minutes', boost_month=$2 WHERE user_id=$1",
+    [req.user.id, month]);
+  res.json({ ok: true, message: "Boost activo 30 minutos: sales primero." });
+});
+app.post("/api/dating/settings", requireUser, async (req, res) => {
+  const premium = isPremium(req.user);
+  if ((req.body.incognito || req.body.passportCountry || req.body.passportCity) && !premium)
+    return res.status(402).json({ error: "Incógnito y pasaporte son Premium $89.", price: PRICE });
+  await q(`UPDATE dating_profiles SET incognito=$2, passport_country=$3, passport_city=$4 WHERE user_id=$1`,
+    [req.user.id, req.body.incognito === true, clean(req.body.passportCountry, 60), clean(req.body.passportCity, 60)]);
+  res.json({ ok: true });
+});
+app.post("/api/dating/preview/:mediaId", requireUser, async (req, res) => {
+  const mediaId = Number(req.params.mediaId);
+  const media = (await q("SELECT * FROM media WHERE id=$1 AND adult=TRUE", [mediaId])).rows[0];
+  if (!media) return res.status(404).json({ error: "Foto no encontrada." });
+  if (media.owner_id === req.user.id || isPremium(req.user))
+    return res.json({ ok: true, mediaId, unlimited: true });
+  const used = await q("SELECT 1 FROM dating_previews WHERE user_id=$1 AND media_id=$2", [req.user.id, mediaId]);
+  if (used.rows.length)
+    return res.status(402).json({ error: "Paga Premium $89 para seguir viendo.", previewUsed: true, price: PRICE });
+  await q("INSERT INTO dating_previews (user_id,media_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", [req.user.id, mediaId]);
+  res.json({ ok: true, mediaId, previewSeconds: 1 });
+});
+app.get("/api/dating/matches", requireUser, async (req, res) => {
+  const mine = await myDating(req.user.id);
+  const rows = (await q(`SELECT d.*, u.name, u.birth_date FROM dating_swipes s
+    JOIN dating_profiles d ON d.user_id=s.target_id JOIN users u ON u.id=d.user_id
+    WHERE s.swiper_id=$1 AND s.action IN ('like','super')
+      AND EXISTS (SELECT 1 FROM dating_swipes s2 WHERE s2.swiper_id=s.target_id AND s2.target_id=$1 AND s2.action IN ('like','super'))
+    ORDER BY s.created_at DESC`, [req.user.id])).rows;
+  const matches = [];
+  for (const p of rows) matches.push(await datingProfileView(p, req.user, mine));
+  res.json({ matches });
+});
+app.get("/api/dating/chat/:id", requireUser, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!(await datingMatch(req.user.id, id)) && !req.user.is_founder)
+    return res.status(403).json({ error: "Solo pueden chatear si hay match." });
+  const rows = (await q(`SELECT m.*, md.mime AS media_mime FROM dating_messages m
+    LEFT JOIN media md ON md.id=m.media_id
+    WHERE (m.sender_id=$1 AND m.recipient_id=$2) OR (m.sender_id=$2 AND m.recipient_id=$1)
+    ORDER BY m.created_at LIMIT 200`, [req.user.id, id])).rows;
+  await q("UPDATE dating_messages SET read_at=now() WHERE sender_id=$1 AND recipient_id=$2 AND read_at IS NULL", [id, req.user.id]);
+  const out = [];
+  for (const m of rows) {
+    const mineMsg = m.sender_id === req.user.id;
+    const used = m.media_id ? (await q("SELECT 1 FROM dating_previews WHERE user_id=$1 AND media_id=$2", [req.user.id, m.media_id])).rows.length > 0 : false;
+    const covered = !!m.adult && !mineMsg && !isPremium(req.user);
+    out.push({ id: m.id, mine: mineMsg, body: covered ? "" : m.body, adult: !!m.adult, covered,
+      previewUsed: used, mediaId: covered ? null : m.media_id, previewMediaId: covered ? m.media_id : null, mediaMime: m.media_mime, createdAt: m.created_at });
+  }
+  res.json({ messages: out });
+});
+app.post("/api/dating/chat/:id", requireUser, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!(await datingMatch(req.user.id, id)) && !req.user.is_founder)
+      return res.status(403).json({ error: "Solo pueden chatear si hay match." });
+    const blocked = await blockedIds(req.user.id);
+    if (blocked.includes(id)) return res.status(403).json({ error: "No puedes escribir a esta persona." });
+    const adult = req.body.adult === true;
+    let mediaId = null;
+    if (req.body.dataUrl) mediaId = await saveMedia(req.user.id, req.body.dataUrl, adult);
+    const body = clean(req.body.body, 2000);
+    if (!body && !mediaId) return res.status(400).json({ error: "Escribe un mensaje o manda una foto." });
+    const m = (await q(`INSERT INTO dating_messages (sender_id,recipient_id,body,media_id,adult)
+      VALUES ($1,$2,$3,$4,$5) RETURNING id`, [req.user.id, id, body, mediaId, adult])).rows[0];
+    await notify(id, "dating", `${req.user.name} te escribió en Citas.`);
+    res.json({ ok: true, id: m.id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 // ---------- Premium $89 (tarjeta $98 / transferencia $89, concepto «plaza») ----------
