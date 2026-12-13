@@ -323,11 +323,18 @@ async function profileView() {
   const prem = await api("/api/premium").catch(() => ({}));
   shell(`<h2>Mi perfil</h2><div class="card"><div class="row">${avatar(me.name, me.photoMediaId)}
     <div><b>${esc(me.name)}</b> ${me.premium ? '<span class="badge">PREMIUM</span>' : ""}<div class="muted">${esc(me.city)}</div></div></div>
-    <input id="pName" value="${esc(me.name)}" placeholder="Nombre">
-    <input id="pCity" value="${esc(me.city)}" placeholder="Ciudad">
-    <textarea id="pBio" placeholder="Tu bio">${esc(me.bio)}</textarea>
-    <label class="muted">Foto de perfil</label><input id="pPhoto" type="file" accept="image/*">
-    <button onclick="saveProfile()">Guardar</button></div>
+    <h3>✏️ Editar perfil</h3>
+    <label class="muted">Nombre visible</label>
+    <input id="pName" value="${esc(me.name)}" placeholder="Tu nombre visible">
+    <label class="muted">Ciudad</label>
+    <input id="pCity" value="${esc(me.city)}" placeholder="Tu ciudad">
+    <label class="muted">Bio</label>
+    <textarea id="pBio" placeholder="Cuéntanos de ti">${esc(me.bio)}</textarea>
+    <label class="muted">Foto de perfil</label>
+    <input id="pPhoto" type="file" accept="image/*" onchange="previewProfilePhoto(this)">
+    <div id="pPhotoPreview" class="center"></div>
+    <button id="saveProfileBtn" style="width:100%" onclick="saveProfile()">Guardar cambios</button>
+    <p class="muted center">Tu nombre y foto se actualizan al instante en el muro, Citas, Swingers y Creadoras.</p></div>
     ${installButton()}
     <div class="card"><h2>Premium: $69 al mes los primeros 3 meses, después $89</h2>
     <p class="muted">Contenido de adultos sin límite, insignia, historias destacadas y sin anuncios. ${prem.trial ? "Estás en tus 2 días gratis." : me.premium ? "Ya lo tienes activo." : ""}</p>
@@ -344,13 +351,28 @@ async function profileView() {
     <button class="ghost" onclick="logout()">Cerrar sesión</button>`);
   if (me.founder) loadAdmin();
 }
+window.previewProfilePhoto = input => {
+  const file = input.files[0], box = document.getElementById("pPhotoPreview");
+  if (file && box) box.innerHTML = `<img class="post-media" src="${URL.createObjectURL(file)}" alt="Tu nueva foto">
+    <p class="muted">Así se verá tu foto. Toca «Guardar cambios».</p>`;
+};
 window.saveProfile = async () => {
-  const file = document.getElementById("pPhoto").files[0];
-  if (file) await api("/api/me/photo", { method: "POST", body: { dataUrl: await fileToDataUrl(file) } });
-  me = (await api("/api/me", { method: "POST", body: { name: document.getElementById("pName").value,
-    city: document.getElementById("pCity").value, bio: document.getElementById("pBio").value,
-    } })).user;
-  me = (await api("/api/me")).user; alert("Guardado."); render();
+  const btn = document.getElementById("saveProfileBtn");
+  const name = document.getElementById("pName").value.trim();
+  if (!name) return alert("Escribe tu nombre visible.");
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = "Guardando…"; }
+    const file = document.getElementById("pPhoto").files[0];
+    if (file) await api("/api/me/photo", { method: "POST", body: { dataUrl: await fileToDataUrl(file) } });
+    await api("/api/me", { method: "POST", body: { name,
+      city: document.getElementById("pCity").value, bio: document.getElementById("pBio").value } });
+    me = (await api("/api/me")).user;
+    alert("✅ Perfil guardado: " + me.name);
+    render();
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = "Guardar cambios"; }
+    alert("No se pudo guardar: " + e.message);
+  }
 };
 window.payCard = async () => { const d = await api("/api/premium/checkout", { method: "POST", body: {} }); location.href = d.url; };
 window.logout = async () => { await api("/api/auth/logout", { method: "POST", body: {} }).catch(() => {}); try { localStorage.removeItem("plaza_token"); } catch {} me = null; render(); };

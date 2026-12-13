@@ -212,6 +212,12 @@ app.post("/api/me", requireUser, async (req, res) => {
   const u = (await q(`UPDATE users SET name=CASE WHEN $2='' THEN name ELSE $2 END, city=$3, bio=$4
     WHERE id=$1 RETURNING *`,
     [req.user.id, clean(req.body.name, 80), clean(req.body.city, 80), clean(req.body.bio, 300)])).rows[0];
+  // Nombre y ciudad se ven al instante también en Citas y Swingers
+  // (guardaban su propia copia y quedaba el nombre viejo).
+  await q("UPDATE dating_profiles SET display_name=$2, city=$3 WHERE user_id=$1",
+    [u.id, u.name, u.city]).catch(() => {});
+  await q("UPDATE swing_profiles SET display_name=$2, city=$3 WHERE user_id=$1",
+    [u.id, u.name, u.city]).catch(() => {});
   res.json({ user: pubUser(u) });
 });
 
@@ -297,6 +303,11 @@ app.post("/api/me/photo", requireUser, async (req, res) => {
   try {
     const id = await saveMedia(req.user.id, req.body.dataUrl, false);
     await q("UPDATE users SET photo_media_id=$2 WHERE id=$1", [req.user.id, id]);
+    // La foto de perfil se ve al instante también en Citas y Swingers.
+    await q("UPDATE dating_profiles SET photo_media_id=$2, photo_adult=FALSE WHERE user_id=$1",
+      [req.user.id, id]).catch(() => {});
+    await q("UPDATE swing_profiles SET photo_media_id=$2, photo_adult=FALSE WHERE user_id=$1",
+      [req.user.id, id]).catch(() => {});
     res.json({ ok: true, photoMediaId: id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });

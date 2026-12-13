@@ -346,5 +346,39 @@ check("fundador no pide pago: ya es su dinero", founderPayout.status === 200 && 
 const appJs4 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
 check("botón Mi cuenta de creador para el fundador", appJs4.includes("Mi cuenta de creador") && appJs4.includes("sin comisión: recibes el 100%"));
 
+// ---------- Editar perfil: nombre, foto, bio y ciudad al instante en todo ----------
+const founderPhoto = await founderAgain("/api/me/photo", { method: "POST", body: { dataUrl: png } });
+const founderEdit = await founderAgain("/api/me", { method: "POST",
+  body: { name: "Salvador M.", city: "Playa del Carmen", bio: "Fundador de La Plaza" } });
+check("fundador cambia nombre, ciudad y bio", founderEdit.status === 200 &&
+  founderEdit.data.user.name === "Salvador M." && founderEdit.data.user.city === "Playa del Carmen" &&
+  founderEdit.data.user.bio === "Fundador de La Plaza");
+check("fundador cambia foto de perfil", founderPhoto.status === 200 && !!founderPhoto.data.photoMediaId);
+const founderMe2 = await founderAgain("/api/me");
+check("perfil guardado se ve al volver", founderMe2.data.user.name === "Salvador M." &&
+  founderMe2.data.user.photoMediaId === founderPhoto.data.photoMediaId);
+const feedFounder = await fan.c("/api/feed");
+const founderInFeed = feedFounder.data.posts.find(p => p.authorId === founderId);
+check("nombre y foto nuevos en el muro", founderInFeed?.authorName === "Salvador M." &&
+  founderInFeed?.authorPhoto === founderPhoto.data.photoMediaId);
+const creatorsList = await fan.c("/api/creators");
+const founderInCreators = creatorsList.data.creators.find(c => c.userId === founderId);
+check("nombre y foto nuevos en Creadoras", founderInCreators?.name === "Salvador M." &&
+  founderInCreators?.photoMediaId === founderPhoto.data.photoMediaId);
+await vale.c("/api/me/photo", { method: "POST", body: { dataUrl: png } });
+await vale.c("/api/me", { method: "POST", body: { name: "Vale Nueva", city: "Tulum", bio: "bio nueva" } });
+const valeDating = await vale.c("/api/dating/me");
+check("nombre, ciudad y foto nuevos en Citas", valeDating.data.profile?.name === "Vale Nueva" &&
+  valeDating.data.profile?.city === "Tulum" && !!valeDating.data.profile?.photoMediaId);
+await uni.c("/api/me/photo", { method: "POST", body: { dataUrl: png } });
+await uni.c("/api/me", { method: "POST", body: { name: "Uni Nueva", city: "Cancún", bio: "bio nueva" } });
+const uniSwing = await uni.c("/api/swing/me");
+check("nombre, ciudad y foto nuevos en Swingers", uniSwing.data.profile?.name === "Uni Nueva" &&
+  uniSwing.data.profile?.city === "Cancún" && !!uniSwing.data.profile?.photoMediaId);
+const appJs5 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+check("botón Editar perfil claro con Guardar cambios y vista previa de foto",
+  appJs5.includes("✏️ Editar perfil") && appJs5.includes("Guardar cambios") &&
+  appJs5.includes("previewProfilePhoto") && appJs5.includes("No se pudo guardar"));
+
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);
