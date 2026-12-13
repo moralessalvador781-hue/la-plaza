@@ -66,8 +66,17 @@ const COMMISSION = 0.15; // Salvador se queda 15%; la creadora recibe 85%.
 const splitMoney = (gross) => { const commission = Math.round(gross * COMMISSION); return { commission, net: gross - commission }; };
 const creatorCode = () => Array.from({length:4},()=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[randomInt(32)]).join("");
 const clean = (s, max = 2000) => String(s ?? "").trim().slice(0, max);
-const pubUser = (u) => u && ({ id: u.id, name: u.name, city: u.city, bio: u.bio, photoMediaId: u.photo_media_id,
-  premium: isPremium(u), founder: !!u.is_founder });
+const RELATIONSHIPS = ["", "Soltero/a", "En una relación", "Casado/a", "Comprometido/a", "Es complicado", "Prefiero no decirlo"];
+const pubUser = (u) => {
+  if (!u) return u;
+  const birth = u.birth_date ? new Date(u.birth_date) : null;
+  return { id: u.id, name: u.name, city: u.city, bio: u.bio, photoMediaId: u.photo_media_id,
+    coverMediaId: u.cover_media_id || null, work: u.work || "", studies: u.studies || "",
+    relationship: u.relationship || "",
+    birthdayDay: u.birthday_day ?? (birth ? birth.getUTCDate() : null),
+    birthdayMonth: u.birthday_month ?? (birth ? birth.getUTCMonth() + 1 : null),
+    premium: isPremium(u), founder: !!u.is_founder };
+};
 // Salvador, como fundador/dueño, tiene cuenta de creador gratis y verificada
 // automáticamente: sin identificación, sin pago y sin comisión (100% para él).
 async function ensureFounderCreator(user) {
@@ -209,9 +218,23 @@ app.post("/api/auth/logout", requireUser, async (req, res) => {
 app.get("/api/me", requireUser, async (req, res) => { await ensureFounderCreator(req.user); res.json({ user: pubUser(req.user),
   ...priceFor(req.user), priceLater: PRICE, priceText: PRICE_TEXT, trialDays: TRIAL_DAYS, concept: CONCEPT }); });
 app.post("/api/me", requireUser, async (req, res) => {
-  const u = (await q(`UPDATE users SET name=CASE WHEN $2='' THEN name ELSE $2 END, city=$3, bio=$4
+  const cur = req.user;
+  const pick = (key, max) => req.body[key] === undefined ? (cur[key] ?? "") : clean(req.body[key], max);
+  const relationship = req.body.relationship === undefined ? (cur.relationship || "")
+    : clean(req.body.relationship, 40);
+  if (!RELATIONSHIPS.includes(relationship))
+    return res.status(400).json({ error: "Estado civil no válido." });
+  const bDay = req.body.birthdayDay === undefined ? cur.birthday_day
+    : (req.body.birthdayDay === "" || req.body.birthdayDay === null ? null : Number(req.body.birthdayDay));
+  const bMonth = req.body.birthdayMonth === undefined ? cur.birthday_month
+    : (req.body.birthdayMonth === "" || req.body.birthdayMonth === null ? null : Number(req.body.birthdayMonth));
+  if ((bDay !== null && !(bDay >= 1 && bDay <= 31)) || (bMonth !== null && !(bMonth >= 1 && bMonth <= 12)))
+    return res.status(400).json({ error: "Cumpleaños no válido: día 1-31 y mes 1-12." });
+  const u = (await q(`UPDATE users SET name=CASE WHEN $2='' THEN name ELSE $2 END, city=$3, bio=$4,
+      work=$5, studies=$6, relationship=$7, birthday_day=$8, birthday_month=$9
     WHERE id=$1 RETURNING *`,
-    [req.user.id, clean(req.body.name, 80), clean(req.body.city, 80), clean(req.body.bio, 300)])).rows[0];
+    [req.user.id, clean(req.body.name, 80), pick("city", 80), pick("bio", 300),
+     pick("work", 120), pick("studies", 120), relationship, bDay, bMonth])).rows[0];
   // Nombre y ciudad se ven al instante también en Citas y Swingers
   // (guardaban su propia copia y quedaba el nombre viejo).
   await q("UPDATE dating_profiles SET display_name=$2, city=$3 WHERE user_id=$1",
@@ -310,6 +333,77 @@ app.post("/api/me/photo", requireUser, async (req, res) => {
       [req.user.id, id]).catch(() => {});
     res.json({ ok: true, photoMediaId: id });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.post("/api/me/cover", requireUser, async (req, res) => {
+  try {
+    const id = await saveMedia(req.user.id, req.body.dataUrl, false);
+    await q("UPDATE users SET cover_media_id=$2 WHERE id=$1", [req.user.id, id]);
+    res.json({ ok: true, coverMediaId: id });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// Perfil de una persona, como el de Facebook: portada, foto grande, datos,
+// amigos, fotos y publicaciones propias.
+app.get("/api/profile/:id", requireUser, async (req, res) => {
+  const id = Number(req.params.id) || 0;
+  const target = (await q("SELECT * FROM users WHERE id=$1 AND suspended=FALSE", [id])).rows[0];
+  if (!target) return res.status(404).json({ error: "Perfil no encontrado." });
+  const blocked = await blockedIds(req.user.id);
+  if (blocked.includes(id) && id !== req.user.id)
+    return res.status(403).json({ error: "No puedes ver este perfil." });
+  const rel = (await q(`SELECT * FROM friendships WHERE
+    (requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND addressee_id=$1)`,
+    [req.user.id, id])).rows[0];
+  const friendRows = (await q(`SELECT u.* FROM friendships f JOIN users u
+      ON u.id = CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END
+    WHERE f.status='accepted' AND (f.requester_id=$1 OR f.addressee_id=$1)
+      AND u.suspended=FALSE AND u.id NOT IN ${notIn(blocked)}
+    ORDER BY u.name LIMIT 60`, [id])).rows;
+  const postRows = (await q(POST_SQL + " AND p.author_id=$2 ORDER BY p.created_at DESC LIMIT 50",
+    [req.user.id, id])).rows;
+  for (const p of postRows) {
+    p.likes = (await q("SELECT COUNT(*)::int AS n FROM likes WHERE post_id=$1", [p.id])).rows[0].n;
+    p.comments = (await q("SELECT COUNT(*)::int AS n FROM comments WHERE post_id=$1 AND hidden=FALSE", [p.id])).rows[0].n;
+  }
+  const photos = [];
+  const seen = new Set();
+  const addPhoto = (mediaId, adult) => {
+    if (mediaId && !seen.has(mediaId) && (!adult || isPremium(req.user) || id === req.user.id)) {
+      seen.add(mediaId); photos.push({ mediaId, adult: !!adult });
+    }
+  };
+  addPhoto(target.cover_media_id, false);
+  addPhoto(target.photo_media_id, false);
+  for (const p of postRows)
+    if (p.media_id && String(p.media_mime || "").startsWith("image")) addPhoto(p.media_id, p.adult);
+  res.json({ user: pubUser(target), isMe: id === req.user.id,
+    isFriend: rel?.status === "accepted",
+    sent: rel?.status === "pending" && rel.requester_id === req.user.id,
+    received: rel?.status === "pending" && rel.addressee_id === req.user.id,
+    friendCount: friendRows.length,
+    friends: friendRows.map(u => ({ id: u.id, name: u.name, photoMediaId: u.photo_media_id, city: u.city })),
+    photos: photos.slice(0, 30),
+    posts: postRows.map(p => postView(p, req.user)) });
+});
+
+// Buscador de la barra superior: gente y grupos.
+app.get("/api/search", requireUser, async (req, res) => {
+  const term = clean(req.query.q, 60);
+  if (!term) return res.json({ people: [], groups: [] });
+  const like = "%" + term + "%";
+  const blocked = await blockedIds(req.user.id);
+  const people = (await q(`SELECT * FROM users WHERE suspended=FALSE AND id NOT IN ${notIn(blocked)}
+    AND (name ILIKE $1 OR city ILIKE $1) ORDER BY name LIMIT 20`, [like])).rows;
+  const groups = (await q(`SELECT g.*, (gm.user_id IS NOT NULL) AS joined FROM groups g
+    LEFT JOIN group_members gm ON gm.group_id=g.id AND gm.user_id=$2
+    WHERE g.name ILIKE $1 OR g.description ILIKE $1 ORDER BY g.created_at DESC LIMIT 20`,
+    [like, req.user.id])).rows;
+  for (const g of groups)
+    g.members = (await q("SELECT COUNT(*)::int AS n FROM group_members WHERE group_id=$1", [g.id])).rows[0].n;
+  res.json({ people: people.map(u => pubUser(u)),
+    groups: groups.map(g => ({ id: g.id, name: g.name, description: g.description,
+      members: g.members, joined: !!g.joined, ownerId: g.owner_id })) });
 });
 
 // ---------- Muro ----------

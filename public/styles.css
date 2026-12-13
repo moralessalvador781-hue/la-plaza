@@ -1,25 +1,125 @@
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0f1115;color:#f2f3f5}
-a{color:#a78bfa}button{cursor:pointer;border:0;border-radius:10px;padding:10px 14px;background:#7c3aed;color:#fff;font-weight:600}
-button.ghost{background:#23262e;color:#f2f3f5}button.small{padding:6px 10px;font-size:13px}
-input,textarea,select{width:100%;padding:11px;border-radius:10px;border:1px solid #333845;background:#171a21;color:#f2f3f5;margin:6px 0}
-.wrap{max-width:640px;margin:0 auto;padding:14px 14px 90px}
-.top{position:sticky;top:0;background:#0f1115ee;backdrop-filter:blur(8px);padding:12px 14px;display:flex;justify-content:space-between;align-items:center;z-index:5;border-bottom:1px solid #23262e}
-.logo{font-size:24px;font-weight:800}.logo span{color:#a78bfa}
-.card{background:#171a21;border:1px solid #23262e;border-radius:16px;padding:14px;margin:12px 0}
-.row{display:flex;gap:10px;align-items:center}.grow{flex:1}.muted{color:#9aa3b2;font-size:13px}
-.avatar{width:42px;height:42px;border-radius:50%;background:#7c3aed;display:flex;align-items:center;justify-content:center;font-weight:700;overflow:hidden;flex:none}
-.avatar img{width:100%;height:100%;object-fit:cover}
-.post-media{width:100%;border-radius:12px;margin-top:10px;max-height:520px;object-fit:cover;background:#000}
-.covered{padding:34px 14px;text-align:center;background:#23262e;border-radius:12px;margin-top:10px}
+/* La Plaza — interfaz familiar, como la red social que todos conocen:
+   barra superior con buscador, pestañas con iconos, tarjetas, historias
+   y perfil con portada. Tema oscuro, teléfono primero. */
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#18191a;color:#e4e6eb;-webkit-tap-highlight-color:transparent}
+a{color:#b79cff;text-decoration:none}
+button{cursor:pointer;border:0;border-radius:8px;padding:10px 16px;background:#7c3aed;color:#fff;font-weight:600;font-size:15px}
+button:active{transform:scale(.98)}
+button.ghost{background:#3a3b3c;color:#e4e6eb}
+button.small{padding:7px 12px;font-size:13px;border-radius:8px}
+button:disabled{opacity:.6}
+input,textarea,select{width:100%;padding:12px;border-radius:10px;border:1px solid #3e4042;background:#242526;color:#e4e6eb;margin:6px 0;font-size:16px;font-family:inherit}
+input::placeholder,textarea::placeholder{color:#b0b3b8}
+.wrap{max-width:680px;margin:0 auto;padding:10px 10px 40px}
+.muted{color:#b0b3b8;font-size:13px}
+.row{display:flex;gap:10px;align-items:center}.grow{flex:1;min-width:0}
+.center{text-align:center}
+h1{font-size:30px}h2{font-size:21px;margin:14px 2px 8px}h3{margin:10px 0 6px}
+
+/* Barra superior: logo, buscador y mi foto */
+.topbar{position:sticky;top:0;z-index:20;background:#242526;border-bottom:1px solid #3e4042;
+  display:flex;gap:10px;align-items:center;padding:8px 12px}
+.logo-badge{width:42px;height:42px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;
+  background:linear-gradient(135deg,#7c3aed,#a855f7);color:#fff;font-size:24px;font-weight:900;cursor:pointer}
+.logo-text{font-size:21px;font-weight:800;white-space:nowrap}.logo-text span{color:#b79cff}
+.searchbox{flex:1;min-width:0;display:flex;align-items:center;gap:6px;background:#3a3b3c;border-radius:999px;padding:0 14px}
+.searchbox input{flex:1;background:none;border:0;margin:0;padding:10px 0;font-size:15px;outline:none}
+.top-avatar{cursor:pointer;flex:none}
+@media(max-width:480px){.logo-text{display:none}}
+
+/* Pestañas con iconos, como las de siempre */
+.tabs{position:sticky;top:59px;z-index:19;background:#242526;border-bottom:1px solid #3e4042;
+  display:flex;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:1 0 auto;background:none;color:#b0b3b8;border-radius:0;padding:8px 10px 6px;
+  display:flex;flex-direction:column;align-items:center;gap:1px;font-size:11px;font-weight:600;
+  border-bottom:3px solid transparent}
+.tabs button .ico{font-size:21px;line-height:1.15}
+.tabs button.on{color:#b79cff;border-bottom-color:#8b5cf6}
+
+/* Tarjetas y publicaciones */
+.card{background:#242526;border-radius:12px;padding:14px;margin:12px 0;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+.post{padding:12px 14px 6px}
+.post-head{display:flex;gap:10px;align-items:center}
+.post-head .who{flex:1;min-width:0}
+.post-head .name{font-weight:700;font-size:15px;cursor:pointer}
+.post-head .when{color:#b0b3b8;font-size:13px}
+.post-body{font-size:16px;line-height:1.4;margin:10px 0;white-space:pre-wrap;word-break:break-word}
+.post-media{width:calc(100% + 28px);margin:8px -14px 0;display:block;max-height:560px;object-fit:cover;background:#000}
+.post-counts{display:flex;justify-content:space-between;color:#b0b3b8;font-size:14px;padding:9px 2px}
+.post-actions{display:flex;border-top:1px solid #3e4042;padding:4px 0}
+.post-actions button{flex:1;background:none;color:#b0b3b8;font-weight:600;font-size:14px;padding:9px 4px;border-radius:8px}
+.post-actions button:hover{background:#3a3b3c}
+.post-actions button.liked{color:#f43f5e}
+.post-actions button.report{flex:0 0 auto}
+.covered{padding:36px 14px;text-align:center;background:#3a3b3c;border-radius:10px;margin:10px 0;line-height:1.7}
 .actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-.nav{position:fixed;bottom:0;left:0;right:0;background:#171a21;border-top:1px solid #23262e;display:flex;justify-content:space-around;padding:8px 4px calc(8px + env(safe-area-inset-bottom));z-index:6}
-.nav button{background:none;color:#9aa3b2;font-size:12px;padding:6px}.nav button.on{color:#fff}
-.stories{display:flex;gap:10px;overflow-x:auto;padding:6px 0}.story{flex:none;width:76px;text-align:center;font-size:12px}
-.story .ring{width:64px;height:64px;border-radius:50%;border:3px solid #7c3aed;margin:0 auto 4px;overflow:hidden;background:#23262e;display:flex;align-items:center;justify-content:center}
-.story img{width:100%;height:100%;object-fit:cover}
-.badge{background:#f59e0b;color:#111;border-radius:8px;padding:1px 6px;font-size:11px;font-weight:800}
+.avatar{width:42px;height:42px;border-radius:50%;background:#7c3aed;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;overflow:hidden;flex:none;font-size:17px}
+.avatar img{width:100%;height:100%;object-fit:cover}
+.avatar.big{width:64px;height:64px;font-size:26px}
+.badge{background:#f59e0b;color:#111;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:800;vertical-align:middle}
+
+/* Historias en tarjetas, como las de siempre */
+.stories{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 8px;scrollbar-width:none}
+.stories::-webkit-scrollbar{display:none}
+.story{flex:none;width:108px;height:186px;border-radius:12px;overflow:hidden;position:relative;background:#3a3b3c;cursor:pointer}
+.story img{width:100%;height:100%;object-fit:cover;display:block}
+.story .sname{position:absolute;left:8px;right:8px;bottom:8px;font-size:13px;font-weight:700;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.8)}
+.story .savatar{position:absolute;top:8px;left:8px;width:38px;height:38px;border-radius:50%;border:4px solid #8b5cf6;overflow:hidden;background:#7c3aed;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff}
+.story .savatar img{width:100%;height:100%;object-fit:cover}
+.story.create{background:#242526;display:flex;flex-direction:column}
+.story.create .photo{flex:1;overflow:hidden;background:#3a3b3c;display:flex;align-items:center;justify-content:center;font-size:34px}
+.story.create .photo img{width:100%;height:100%;object-fit:cover}
+.story.create .plus{width:40px;height:40px;border-radius:50%;background:#7c3aed;color:#fff;font-size:26px;
+  display:flex;align-items:center;justify-content:center;margin:-20px auto 0;border:4px solid #242526;position:relative}
+.story.create .label{text-align:center;font-size:13px;font-weight:700;padding:6px 4px 10px}
+
+/* Caja «¿Qué estás pensando?» */
+.composer{background:#242526;border-radius:12px;padding:12px 14px;margin:12px 0;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+.composer textarea{border-radius:999px;background:#3a3b3c;border:0;resize:none;padding:13px 18px;margin:0}
+.composer .opts{border-top:1px solid #3e4042;margin-top:12px;padding-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chips{display:flex;gap:8px;margin:4px 2px}
+.chips button{border-radius:999px}
+label.check{display:flex;gap:8px;align-items:flex-start;margin:10px 0;font-size:14px}
+label.check input{width:auto;margin-top:3px}
+
+/* Comentarios */
+.comment{display:flex;gap:8px;margin-top:10px;align-items:flex-start}
+.comment .bubble{background:#3a3b3c;border-radius:16px;padding:8px 12px;font-size:15px}
+.comment .bubble b{display:block;font-size:13px}
+.comment-form{display:flex;gap:8px;margin-top:12px;align-items:center}
+.comment-form input{border-radius:999px;background:#3a3b3c;border:0;margin:0}
+
+/* Perfil con portada, como el de siempre */
+.profile-head{background:#242526;border-radius:12px;overflow:hidden;margin:12px 0;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+.cover{height:200px;background:linear-gradient(135deg,#4c1d95,#7c3aed 55%,#db2777);position:relative}
+.cover img{width:100%;height:100%;object-fit:cover;display:block}
+.cover .edit-cover{position:absolute;right:12px;bottom:12px;background:rgba(36,37,38,.92);color:#e4e6eb;font-size:13px;padding:8px 12px}
+.profile-main{padding:0 16px 16px;text-align:center}
+.profile-photo{width:158px;height:158px;border-radius:50%;border:5px solid #242526;background:#7c3aed;color:#fff;
+  margin:-84px auto 0;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:58px;font-weight:800}
+.profile-photo img{width:100%;height:100%;object-fit:cover}
+.profile-name{font-size:28px;font-weight:800;margin-top:8px}
+.profile-bio{color:#e4e6eb;font-size:15px;margin-top:4px}
+.profile-btns{display:flex;gap:8px;margin-top:14px}
+.profile-btns button{flex:1}
+.profile-tabs{display:flex;border-top:1px solid #3e4042;margin-top:16px}
+.profile-tabs button{flex:1;background:none;color:#b0b3b8;border-radius:0;padding:12px 4px;font-size:15px;border-bottom:3px solid transparent}
+.profile-tabs button.on{color:#b79cff;border-bottom-color:#8b5cf6}
+.info-list{font-size:15px;line-height:1.5}
+.info-list div{padding:7px 0;display:flex;gap:12px;align-items:flex-start}
+.info-list .ico{width:24px;text-align:center;flex:none}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.grid3 .cell{border-radius:10px;overflow:hidden;background:#3a3b3c;cursor:pointer}
+.grid3 .cell img{width:100%;height:110px;object-fit:cover;display:block}
+.grid3 .cell .cap{font-size:13px;font-weight:600;padding:6px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grid3 .cell .initial{height:110px;display:flex;align-items:center;justify-content:center;font-size:38px;font-weight:800;background:#7c3aed;color:#fff}
+
+/* Gente, mensajes, avisos */
+.person{display:flex;gap:12px;align-items:center}
+.msg{max-width:80%;padding:9px 13px;border-radius:18px;background:#3a3b3c;margin:6px 0;font-size:15px;word-break:break-word}
+.msg.mine{background:#7c3aed;color:#fff;margin-left:auto}
+.msg .post-media{width:100%;margin:6px 0 0;border-radius:12px}
 .error{background:#3b1220;border:1px solid #7f1d3a;padding:10px;border-radius:10px;margin:10px 0}
 .ok{background:#123324;border:1px solid #14532d;padding:10px;border-radius:10px;margin:10px 0}
-label.check{display:flex;gap:8px;align-items:flex-start;margin:10px 0;font-size:14px}label.check input{width:auto;margin-top:3px}
-.msg{max-width:80%;padding:9px 12px;border-radius:16px;background:#23262e;margin:6px 0}.msg.mine{background:#7c3aed;margin-left:auto}
-h1{font-size:30px}h2{font-size:20px}.center{text-align:center}

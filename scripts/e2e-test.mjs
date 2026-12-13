@@ -380,5 +380,46 @@ check("botón Editar perfil claro con Guardar cambios y vista previa de foto",
   appJs5.includes("✏️ Editar perfil") && appJs5.includes("Guardar cambios") &&
   appJs5.includes("previewProfilePhoto") && appJs5.includes("No se pudo guardar"));
 
+// ---------- Interfaz familiar + perfil completo con portada ----------
+const coverUp = await founderAgain("/api/me/cover", { method: "POST", body: { dataUrl: png } });
+check("fundador guarda foto de portada", coverUp.status === 200 && !!coverUp.data.coverMediaId);
+const fullEdit = await founderAgain("/api/me", { method: "POST", body: {
+  name: "Salvador M.", city: "Cancún", bio: "Fundador de La Plaza",
+  work: "La Plaza", studies: "Universidad de la vida", relationship: "En una relación",
+  birthdayDay: 5, birthdayMonth: 9 } });
+check("datos de perfil: trabajo, estudios, estado civil y cumpleaños día/mes",
+  fullEdit.status === 200 && fullEdit.data.user.work === "La Plaza" &&
+  fullEdit.data.user.studies === "Universidad de la vida" &&
+  fullEdit.data.user.relationship === "En una relación" &&
+  fullEdit.data.user.birthdayDay === 5 && fullEdit.data.user.birthdayMonth === 9 &&
+  fullEdit.data.user.coverMediaId === coverUp.data.coverMediaId);
+const badRel = await founderAgain("/api/me", { method: "POST", body: { relationship: "Inventado" } });
+check("estado civil inválido rechazado", badRel.status === 400);
+const badBirth = await founderAgain("/api/me", { method: "POST", body: { birthdayDay: 40, birthdayMonth: 13 } });
+check("cumpleaños inválido rechazado", badBirth.status === 400);
+const founderProfile = await fan.c(`/api/profile/${founderId}`);
+check("perfil público: portada, datos, amigos, fotos y publicaciones",
+  founderProfile.status === 200 && founderProfile.data.user.coverMediaId === coverUp.data.coverMediaId &&
+  founderProfile.data.user.work === "La Plaza" && Array.isArray(founderProfile.data.friends) &&
+  founderProfile.data.photos.some(ph => ph.mediaId === coverUp.data.coverMediaId) &&
+  founderProfile.data.posts.length >= 1 && founderProfile.data.isMe === false);
+const myProfile = await founderAgain(`/api/profile/${founderId}`);
+check("mi perfil se marca isMe", myProfile.data.isMe === true);
+const searchRes = await fan.c("/api/search?q=Salvador");
+check("buscador encuentra gente por nombre",
+  searchRes.status === 200 && searchRes.data.people.some(u => u.id === founderId));
+const appJs6 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+const css = await fetch(BASE + "/styles.css").then(r => r.text()).catch(() => "");
+check("interfaz familiar: buscador, pestañas con iconos y ¿Qué estás pensando?",
+  appJs6.includes("Buscar en La Plaza") && appJs6.includes("¿Qué estás pensando") &&
+  appJs6.includes("Me gusta") && appJs6.includes("Comentar") && appJs6.includes("Compartir") &&
+  appJs6.includes("Crear historia") && css.includes(".topbar") && css.includes(".tabs") &&
+  css.includes(".profile-photo") && css.includes(".cover"));
+check("perfil completo en cliente: portada, datos, fotos, amigos e información",
+  appJs6.includes("Editar foto de portada") && appJs6.includes("Estado civil") &&
+  appJs6.includes("Cumpleaños (solo día y mes, sin año)") &&
+  appJs6.includes("Publicaciones") && appJs6.includes("Información") &&
+  appJs6.includes("Agregar amigo"));
+
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);

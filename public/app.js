@@ -1,5 +1,6 @@
 const app = document.getElementById("app");
 let me = null, view = "feed", lastPosts = {}, scope = "public", chatWith = null, groupOpen = null;
+let profileId = null, profileTab = "posts", searchTerm = "";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 // Sesión guardada en el teléfono: token en localStorage + cookie de 90 días
 // (fundador ~10 años). Al registrarse entra directo y no se cierra al volver.
@@ -15,6 +16,16 @@ async function api(path, opts = {}) {
   return data;
 }
 const avatar = (name, photo) => `<div class="avatar">${photo ? `<img src="/media/${photo}" alt="">` : esc((name || "?")[0].toUpperCase())}</div>`;
+const timeAgo = (iso) => {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(iso)) / 60000));
+  if (mins < 1) return "Ahora mismo";
+  if (mins < 60) return `Hace ${mins} min`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `Hace ${hours} h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return days === 1 ? "Ayer" : `Hace ${days} días`;
+  return new Date(iso).toLocaleDateString("es-MX", { day: "numeric", month: "long" });
+};
 // Sin límite de foto para el usuario: la app comprime sola en el teléfono
 // (máx. 1600 px lado mayor, JPEG 0.85) antes de subir. Video: máx. 100 MB.
 const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
@@ -68,20 +79,34 @@ window.installApp = async () => {
        <b>3.</b> Toca <b>Agregar</b> y listo: La Plaza queda con su icono en tu teléfono.</p>`
     : `<p style="text-align:left">Toca el menú <b>⋮</b> de tu navegador y elige <b>«Instalar app»</b> o <b>«Agregar a pantalla de inicio»</b>. Queda con su icono en tu teléfono.</p>`;
 };
+const TABS = [["feed","🏠","Muro"],["dating","💘","Citas"],["swing","🔥","Swingers"],
+  ["creators","🔞","Creadoras"],["people","👥","Gente"],["groups","🧑‍🤝‍🧑","Grupos"],
+  ["messages","💬","Mensajes"],["alerts","🔔","Avisos"],["profile","👤","Perfil"]];
 function shell(inner) {
-  app.innerHTML = `<div class="top"><div class="logo">La <span>Plaza</span></div>
-    <div class="muted">${me ? esc(me.name) + (me.premium ? ' <span class="badge">PREMIUM</span>' : "") : "Solo 18+"}</div></div>
-    <div class="wrap">${inner}</div>
-    ${me ? `<nav class="nav">${[["feed","🏠 Muro"],["dating","💘 Citas"],["swing","🔥 Swingers"],["creators","🔞 Creadoras"],["people","👥 Gente"],["groups","🧑‍🤝‍🧑 Grupos"],["messages","💬 Mensajes"],["alerts","🔔 Avisos"],["profile","👤 Perfil"]]
-      .map(([v,l]) => `<button class="${view===v?"on":""}" onclick="go('${v}')">${l}</button>`).join("")}</nav>` : ""}`;
+  app.innerHTML = `
+    <div class="topbar">
+      <div class="logo-badge" onclick="go('feed')" title="La Plaza">P</div>
+      <div class="logo-text">La <span>Plaza</span></div>
+      ${me ? `<div class="searchbox">🔍<input id="searchInput" placeholder="Buscar en La Plaza"
+          value="${esc(searchTerm)}" onkeydown="if(event.key==='Enter')doSearch(this.value)"></div>
+        <div class="top-avatar" onclick="openProfile(${me.id})" title="${esc(me.name)}">${avatar(me.name, me.photoMediaId)}</div>`
+        : `<div class="grow"></div><div class="muted">Solo 18+</div>`}
+    </div>
+    ${me ? `<nav class="tabs">${TABS.map(([v,ico,l]) =>
+      `<button class="${view===v?"on":""}" onclick="go('${v}')"><span class="ico">${ico}</span>${l}</button>`).join("")}</nav>` : ""}
+    <div class="wrap">${inner}</div>`;
 }
-window.go = v => { view = v; chatWith = null; groupOpen = null; datingChat = null; swingChat = null; render(); };
+window.go = v => { view = v; chatWith = null; groupOpen = null; datingChat = null; swingChat = null;
+  if (v === "profile") { profileId = me.id; profileTab = "posts"; }
+  render(); };
+window.openProfile = id => { profileId = id; profileTab = "posts"; view = "profile"; render(); };
+window.doSearch = term => { searchTerm = term.trim(); view = "search"; render(); };
 
 async function render() {
   try { if (!me) me = (await api("/api/me")).user; } catch { me = null; }
   if (!me) return loginView();
   ({ feed: feedView, dating: datingView, swing: swingView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
-     alerts: alertsView, profile: profileView }[view] || feedView)();
+     alerts: alertsView, profile: profileView, search: searchView }[view] || feedView)();
 }
 
 // ---------- Entrada / registro 18+ ----------
@@ -156,16 +181,23 @@ function postCard(p) { lastPosts[p.id] = p;
     : p.mediaId ? (String(p.mediaMime).startsWith("video")
         ? `<video class="post-media" src="/media/${p.mediaId}" controls playsinline></video>`
         : `<img class="post-media" src="/media/${p.mediaId}" alt="">`) : "";
-  return `<article class="card"><div class="row">${avatar(p.authorName, p.authorPhoto)}
-    <div class="grow"><b>${esc(p.authorName)}</b> ${p.authorPremium ? '<span class="badge">PREMIUM</span>' : ""}
-    <div class="muted">${p.groupName ? esc(p.groupName) + " · " : ""}${new Date(p.createdAt).toLocaleString("es-MX")}${p.adult ? " · 🔞 adultos" : ""}</div></div></div>
-    <div id="post-media-${p.id}">${p.body ? `<p>${esc(p.body)}</p>` : ""}${media}</div>
-    <div class="actions">
-      <button class="ghost small" onclick="likePost(${p.id})">${p.likedByMe ? "❤️" : "🤍"} ${p.likes}</button>
-      <button class="ghost small" onclick="toggleComments(${p.id})">💬 ${p.comments}</button>
-      <button class="ghost small" onclick="sharePost(${p.id})">↗ Compartir</button>
-      <button class="ghost small" onclick="reportTarget('post',${p.id})">🚩 Reportar</button>
+  return `<article class="card post">
+    <div class="post-head">
+      <div onclick="openProfile(${p.authorId})" style="cursor:pointer">${avatar(p.authorName, p.authorPhoto)}</div>
+      <div class="who">
+        <div class="name" onclick="openProfile(${p.authorId})">${esc(p.authorName)} ${p.authorPremium ? '<span class="badge">PREMIUM</span>' : ""}</div>
+        <div class="when">${timeAgo(p.createdAt)}${p.groupName ? " · " + esc(p.groupName) : ""} · 🌎${p.adult ? " · 🔞 adultos" : ""}</div>
+      </div>
       ${p.authorId === me.id || me.founder ? `<button class="ghost small" onclick="deletePost(${p.id})">Borrar</button>` : ""}
+    </div>
+    <div id="post-media-${p.id}">${p.body ? `<div class="post-body">${esc(p.body)}</div>` : ""}${media}</div>
+    <div class="post-counts"><span>${p.likes ? `❤️ ${p.likes}` : ""}</span>
+      <span>${p.comments ? `${p.comments} comentario${p.comments === 1 ? "" : "s"}` : ""}</span></div>
+    <div class="post-actions">
+      <button class="${p.likedByMe ? "liked" : ""}" onclick="likePost(${p.id})">${p.likedByMe ? "❤️" : "🤍"} Me gusta</button>
+      <button onclick="toggleComments(${p.id})">💬 Comentar</button>
+      <button onclick="sharePost(${p.id})">↗ Compartir</button>
+      <button class="report" title="Reportar" onclick="reportTarget('post',${p.id})">🚩</button>
     </div><div id="comments-${p.id}"></div></article>`;
 }
 async function feedView() {
@@ -174,17 +206,35 @@ async function feedView() {
     api(`/api/feed?scope=${scope}${groupOpen ? "&groupId=" + groupOpen : ""}`),
     api("/api/stories").catch(() => ({ stories: [] }))]);
   shell(`
-    <div class="stories">${stories.stories.map(s => `<div class="story"><div class="ring">${
-      s.covered ? "🔞" : s.mediaId && String(s.mediaMime).startsWith("image") ? `<img src="/media/${s.mediaId}">` : esc((s.authorName || "?")[0])
-      }</div>${esc(s.authorName)}</div>`).join("") || '<span class="muted">Sin historias hoy.</span>'}</div>
-    <div class="card"><textarea id="postBody" rows="3" placeholder="¿Qué quieres compartir, ${esc(me.name)}?"></textarea>
-      <input id="postFile" type="file" accept="image/*,video/*">
+    <div class="stories">
+      <div class="story create" onclick="document.getElementById('postFile').click()">
+        <div class="photo">${me.photoMediaId ? `<img src="/media/${me.photoMediaId}" alt="">` : "👤"}</div>
+        <div class="plus">+</div><div class="label">Crear historia</div>
+      </div>
+      ${stories.stories.map(st => `<div class="story" onclick="openProfile(${st.authorId})">
+        ${st.covered ? `<div style="height:100%;display:flex;align-items:center;justify-content:center;font-size:34px">🔞</div>`
+          : st.mediaId && String(st.mediaMime).startsWith("image") ? `<img src="/media/${st.mediaId}" alt="">`
+          : `<div style="height:100%;display:flex;align-items:center;justify-content:center;padding:14px;text-align:center">${esc(st.body)}</div>`}
+        <div class="savatar">${esc((st.authorName || "?")[0].toUpperCase())}</div>
+        <div class="sname">${esc(st.authorName)}</div></div>`).join("")}
+    </div>
+    <div class="composer">
+      <div class="row"><div onclick="openProfile(${me.id})" style="cursor:pointer">${avatar(me.name, me.photoMediaId)}</div>
+      <textarea id="postBody" rows="1" class="grow" placeholder="¿Qué estás pensando, ${esc(me.name.split(" ")[0])}?"></textarea></div>
+      <input id="postFile" type="file" accept="image/*,video/*" style="display:none"
+        onchange="document.getElementById('fileName').textContent=this.files[0]?'📎 '+this.files[0].name:''">
+      <div id="fileName" class="muted"></div>
       <label class="check"><input type="checkbox" id="postAdult"><span>🔞 Es contenido de adultos (va tapado: gratis ven 1 segundo una vez, Premium sin límite)</span></label>
       <label class="check"><input type="checkbox" id="postCreator"><span>💎 Solo para mis suscriptores (${me.founder ? "fundador: recibes el 100%, sin comisión" : "creadoras verificadas: tú recibes 85%"})</span></label>
-      <div class="row"><button class="grow" onclick="publish()">Publicar</button>
-      <button class="ghost" onclick="publishStory()">Historia 24 h</button></div></div>
-    <div class="row"><button class="${scope === "public" ? "" : "ghost"} small" onclick="scope='public';render()">Muro público</button>
-    <button class="${scope === "friends" ? "" : "ghost"} small" onclick="scope='friends';render()">Mis amigos</button></div>
+      <div class="opts">
+        <button class="ghost small" onclick="document.getElementById('postFile').click()">🖼️ Foto/video</button>
+        <button class="ghost small" onclick="publishStory()">⏱️ Historia 24 h</button>
+        <div class="grow"></div>
+        <button onclick="publish()">Publicar</button>
+      </div>
+    </div>
+    <div class="chips"><button class="${scope === "public" ? "" : "ghost"} small" onclick="scope='public';render()">🌎 Muro público</button>
+    <button class="${scope === "friends" ? "" : "ghost"} small" onclick="scope='friends';render()">👥 Mis amigos</button></div>
     ${feed.posts.map(postCard).join("") || '<div class="card center muted">Todavía no hay publicaciones. Sé el primero.</div>'}`);
 }
 window.publish = async () => {
@@ -206,9 +256,13 @@ window.deletePost = async id => { if (confirm("¿Borrar esta publicación?")) { 
 window.toggleComments = async id => {
   const box = document.getElementById("comments-" + id);
   const d = await api(`/api/posts/${id}/comments`);
-  box.innerHTML = d.comments.map(c => `<div class="row" style="margin-top:8px">${avatar(c.authorName, c.authorPhoto)}
-    <div><b>${esc(c.authorName)}</b> ${esc(c.body)}</div></div>`).join("") +
-    `<div class="row" style="margin-top:8px"><input id="comment-${id}" placeholder="Escribe un comentario">
+  box.innerHTML = d.comments.map(c => `<div class="comment">
+      <div onclick="openProfile(${c.authorId})" style="cursor:pointer">${avatar(c.authorName, c.authorPhoto)}</div>
+      <div class="bubble"><b onclick="openProfile(${c.authorId})" style="cursor:pointer">${esc(c.authorName)}</b>${esc(c.body)}
+      <div class="muted">${timeAgo(c.createdAt)}</div></div></div>`).join("") +
+    `<div class="comment-form">${avatar(me.name, me.photoMediaId)}
+     <input id="comment-${id}" placeholder="Escribe un comentario…"
+       onkeydown="if(event.key==='Enter')sendComment(${id})">
      <button class="small" onclick="sendComment(${id})">Enviar</button></div>`;
 };
 window.sendComment = async id => { await api(`/api/posts/${id}/comments`, { method: "POST",
@@ -244,8 +298,9 @@ window.reportTarget = async (type, id) => {
 // ---------- Gente / amigos ----------
 async function peopleView() {
   const d = await api("/api/people");
-  shell(`<h2>Gente en La Plaza</h2>` + (d.people.map(u => `<div class="card row">${avatar(u.name, u.photoMediaId)}
-    <div class="grow"><b>${esc(u.name)}</b> ${u.premium ? '<span class="badge">PREMIUM</span>' : ""}
+  shell(`<h2>Gente en La Plaza</h2>` + (d.people.map(u => `<div class="card person">
+    <div onclick="openProfile(${u.id})" style="cursor:pointer">${avatar(u.name, u.photoMediaId)}</div>
+    <div class="grow"><b onclick="openProfile(${u.id})" style="cursor:pointer">${esc(u.name)}</b> ${u.premium ? '<span class="badge">PREMIUM</span>' : ""}
     <div class="muted">${esc(u.city)} ${esc(u.bio)}</div></div>
     ${u.isFriend ? `<button class="small" onclick="openChat(${u.id},'${esc(u.name)}')">Mensaje</button>`
       : u.received ? `<button class="small" onclick="acceptFriend(${u.id})">Aceptar</button>`
@@ -319,22 +374,84 @@ window.enablePush = async () => {
 };
 
 // ---------- Perfil / Premium / fundador ----------
+const MONTHS = ["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+const RELATIONSHIPS = ["Soltero/a","En una relación","Casado/a","Comprometido/a","Es complicado","Prefiero no decirlo"];
 async function profileView() {
-  const prem = await api("/api/premium").catch(() => ({}));
-  shell(`<h2>Mi perfil</h2><div class="card"><div class="row">${avatar(me.name, me.photoMediaId)}
-    <div><b>${esc(me.name)}</b> ${me.premium ? '<span class="badge">PREMIUM</span>' : ""}<div class="muted">${esc(me.city)}</div></div></div>
-    <h3>✏️ Editar perfil</h3>
-    <label class="muted">Nombre visible</label>
-    <input id="pName" value="${esc(me.name)}" placeholder="Tu nombre visible">
-    <label class="muted">Ciudad</label>
-    <input id="pCity" value="${esc(me.city)}" placeholder="Tu ciudad">
-    <label class="muted">Bio</label>
-    <textarea id="pBio" placeholder="Cuéntanos de ti">${esc(me.bio)}</textarea>
-    <label class="muted">Foto de perfil</label>
-    <input id="pPhoto" type="file" accept="image/*" onchange="previewProfilePhoto(this)">
-    <div id="pPhotoPreview" class="center"></div>
-    <button id="saveProfileBtn" style="width:100%" onclick="saveProfile()">Guardar cambios</button>
-    <p class="muted center">Tu nombre y foto se actualizan al instante en el muro, Citas, Swingers y Creadoras.</p></div>
+  const id = profileId || me.id;
+  let d;
+  try { d = await api(`/api/profile/${id}`); }
+  catch (e) { shell(`<div class="card center">${esc(e.message)}</div>`); return; }
+  const u = d.user, isMe = d.isMe;
+  if (isMe) me = { ...me, ...u };
+  const info = [
+    u.work && ["💼", `Trabaja en <b>${esc(u.work)}</b>`],
+    u.studies && ["🎓", `Estudió en <b>${esc(u.studies)}</b>`],
+    u.city && ["📍", `Vive en <b>${esc(u.city)}</b>`],
+    u.relationship && ["❤️", `<b>${esc(u.relationship)}</b>`],
+    u.birthdayDay && u.birthdayMonth && ["🎂", `Cumpleaños: <b>${u.birthdayDay} de ${MONTHS[u.birthdayMonth - 1]}</b>`],
+  ].filter(Boolean);
+  const tabContent = {
+    posts: `
+      ${info.length || isMe ? `<div class="card"><h3>Información</h3>
+        <div class="info-list">${info.map(([ico, txt]) => `<div><span class="ico">${ico}</span><span>${txt}</span></div>`).join("")
+          || '<p class="muted">Agrega tu trabajo, estudios, ciudad y cumpleaños con «Editar perfil».</p>'}</div></div>` : ""}
+      ${d.friends.length ? `<div class="card"><h3>Amigos · ${d.friendCount}</h3>
+        <div class="grid3">${d.friends.slice(0, 6).map(f => `<div class="cell" onclick="openProfile(${f.id})">
+          ${f.photoMediaId ? `<img src="/media/${f.photoMediaId}" alt="">` : `<div class="initial">${esc((f.name || "?")[0].toUpperCase())}</div>`}
+          <div class="cap">${esc(f.name)}</div></div>`).join("")}</div></div>` : ""}
+      <h2>Publicaciones</h2>
+      ${d.posts.map(postCard).join("") || '<div class="card center muted">Todavía no hay publicaciones.</div>'}`,
+    photos: `<div class="card"><h3>Fotos</h3>
+      ${d.photos.length ? `<div class="grid3">${d.photos.map(ph =>
+        `<div class="cell"><img src="/media/${ph.mediaId}" alt=""></div>`).join("")}</div>`
+        : '<p class="muted">Todavía no hay fotos. Sube tu foto de perfil, tu portada o publica una foto.</p>'}</div>`,
+    friends: `<div class="card"><h3>Amigos · ${d.friendCount}</h3>
+      ${d.friends.length ? `<div class="grid3">${d.friends.map(f => `<div class="cell" onclick="openProfile(${f.id})">
+        ${f.photoMediaId ? `<img src="/media/${f.photoMediaId}" alt="">` : `<div class="initial">${esc((f.name || "?")[0].toUpperCase())}</div>`}
+        <div class="cap">${esc(f.name)}</div></div>`).join("")}</div>`
+        : '<p class="muted">Todavía no hay amigos aquí. Busca gente en la pestaña Gente.</p>'}</div>`,
+    info: `<div class="card"><h3>Información</h3>
+      <div class="info-list">
+        <div><span class="ico">👤</span><span>${esc(u.name)} ${u.premium ? '<span class="badge">PREMIUM</span>' : ""}</span></div>
+        ${u.bio ? `<div><span class="ico">💬</span><span>${esc(u.bio)}</span></div>` : ""}
+        ${info.map(([ico, txt]) => `<div><span class="ico">${ico}</span><span>${txt}</span></div>`).join("")}
+      </div>
+      ${isMe ? '<button style="width:100%;margin-top:10px" onclick="editProfileView()">✏️ Editar perfil</button>' : ""}
+      </div>`,
+  }[profileTab] || "";
+  const prem = isMe ? await api("/api/premium").catch(() => ({})) : {};
+  shell(`
+    <div class="profile-head">
+      <div class="cover">${u.coverMediaId ? `<img src="/media/${u.coverMediaId}" alt="">` : ""}
+        ${isMe ? `<button class="edit-cover" onclick="document.getElementById('coverFile').click()">📷 Editar foto de portada</button>
+        <input id="coverFile" type="file" accept="image/*" style="display:none" onchange="saveCover(this)">` : ""}
+      </div>
+      <div class="profile-main">
+        <div class="profile-photo">${u.photoMediaId ? `<img src="/media/${u.photoMediaId}" alt="">` : esc((u.name || "?")[0].toUpperCase())}</div>
+        <div class="profile-name">${esc(u.name)} ${u.premium ? '<span class="badge">PREMIUM</span>' : ""}</div>
+        ${u.bio ? `<div class="profile-bio">${esc(u.bio)}</div>` : ""}
+        <div class="muted" style="margin-top:4px">${d.friendCount} amigo${d.friendCount === 1 ? "" : "s"}${u.city ? " · 📍 " + esc(u.city) : ""}</div>
+        <div class="profile-btns">
+          ${isMe ? `<button onclick="editProfileView()">✏️ Editar perfil</button>
+                    <button class="ghost" onclick="document.getElementById('photoFile').click()">📷 Foto de perfil</button>
+                    <input id="photoFile" type="file" accept="image/*" style="display:none" onchange="savePhotoOnly(this)">`
+            : d.isFriend ? `<button onclick="openChat(${u.id},'${esc(u.name)}')">💬 Mensaje</button>
+                    <button class="ghost" onclick="blockUser(${u.id})">Bloquear</button>`
+            : d.received ? `<button onclick="acceptFriend(${u.id})">✓ Aceptar solicitud</button>
+                    <button class="ghost" onclick="blockUser(${u.id})">Bloquear</button>`
+            : d.sent ? `<button class="ghost" disabled>Solicitud enviada</button>
+                    <button class="ghost" onclick="blockUser(${u.id})">Bloquear</button>`
+            : `<button onclick="addFriend(${u.id})">➕ Agregar amigo</button>
+               <button class="ghost" onclick="reportTarget('user',${u.id})">🚩 Reportar</button>`}
+        </div>
+        <div class="profile-tabs">
+          ${[["posts","Publicaciones"],["photos","Fotos"],["friends","Amigos"],["info","Información"]]
+            .map(([t, l]) => `<button class="${profileTab === t ? "on" : ""}" onclick="profileTab='${t}';render()">${l}</button>`).join("")}
+        </div>
+      </div>
+    </div>
+    ${tabContent}
+    ${isMe ? `
     ${installButton()}
     <div class="card"><h2>Premium: $69 al mes los primeros 3 meses, después $89</h2>
     <p class="muted">Contenido de adultos sin límite, insignia, historias destacadas y sin anuncios. ${prem.trial ? "Estás en tus 2 días gratis." : me.premium ? "Ya lo tienes activo." : ""}</p>
@@ -348,12 +465,63 @@ async function profileView() {
       <button style="width:100%" onclick="go('creators')">Mi cuenta de creador</button></div>
       <div class="card"><h2>Panel del fundador</h2><div id="admin">Cargando…</div></div>` : ""}
     <p class="center muted">Solo mayores de 18 años · <a href="#" onclick="rulesView();return false">Reglas</a></p>
-    <button class="ghost" onclick="logout()">Cerrar sesión</button>`);
-  if (me.founder) loadAdmin();
+    <button class="ghost" onclick="logout()">Cerrar sesión</button>` : ""}`);
+  if (isMe && me.founder) loadAdmin();
 }
+window.saveCover = async input => {
+  const file = input.files[0]; if (!file) return;
+  try { await api("/api/me/cover", { method: "POST", body: { dataUrl: await fileToDataUrl(file) } });
+    me = (await api("/api/me")).user; alert("✅ Portada guardada"); render();
+  } catch (e) { alert("No se pudo guardar la portada: " + e.message); }
+};
+window.savePhotoOnly = async input => {
+  const file = input.files[0]; if (!file) return;
+  try { await api("/api/me/photo", { method: "POST", body: { dataUrl: await fileToDataUrl(file) } });
+    me = (await api("/api/me")).user; alert("✅ Foto de perfil guardada"); render();
+  } catch (e) { alert("No se pudo guardar la foto: " + e.message); }
+};
+window.editProfileView = () => {
+  shell(`<h2>✏️ Editar perfil</h2>
+    <div class="card">
+    <label class="muted">Foto de portada</label>
+    ${me.coverMediaId ? `<img class="post-media" style="width:100%;margin:6px 0;border-radius:10px" src="/media/${me.coverMediaId}" alt="">` : ""}
+    <input id="pCover" type="file" accept="image/*" onchange="previewEditPhoto(this,'pCoverPreview')">
+    <div id="pCoverPreview" class="center"></div>
+    <label class="muted">Foto de perfil</label>
+    <input id="pPhoto" type="file" accept="image/*" onchange="previewProfilePhoto(this)">
+    <div id="pPhotoPreview" class="center"></div>
+    <label class="muted">Nombre visible</label>
+    <input id="pName" value="${esc(me.name)}" placeholder="Tu nombre visible">
+    <label class="muted">Bio</label>
+    <textarea id="pBio" placeholder="Cuéntanos de ti">${esc(me.bio)}</textarea>
+    <label class="muted">Ciudad</label>
+    <input id="pCity" value="${esc(me.city)}" placeholder="Tu ciudad">
+    <label class="muted">Trabajo</label>
+    <input id="pWork" value="${esc(me.work || "")}" placeholder="¿Dónde trabajas?">
+    <label class="muted">Estudios</label>
+    <input id="pStudies" value="${esc(me.studies || "")}" placeholder="¿Dónde estudiaste?">
+    <label class="muted">Estado civil</label>
+    <select id="pRelationship"><option value="">Sin decir</option>
+      ${RELATIONSHIPS.map(r => `<option ${me.relationship === r ? "selected" : ""}>${r}</option>`).join("")}</select>
+    <label class="muted">Cumpleaños (solo día y mes, sin año)</label>
+    <div class="row">
+      <input id="pBirthDay" type="number" min="1" max="31" placeholder="Día" value="${me.birthdayDay || ""}">
+      <select id="pBirthMonth"><option value="">Mes</option>
+        ${MONTHS.map((m, i) => `<option value="${i + 1}" ${me.birthdayMonth === i + 1 ? "selected" : ""}>${m}</option>`).join("")}</select>
+    </div>
+    <button id="saveProfileBtn" style="width:100%" onclick="saveProfile()">Guardar cambios</button>
+    <p class="muted center">Tu nombre, fotos y datos se actualizan al instante en el muro, Citas, Swingers y Creadoras.</p>
+    <button class="ghost" style="width:100%" onclick="render()">Cancelar</button>
+    </div>`);
+};
+window.previewEditPhoto = (input, boxId) => {
+  const file = input.files[0], box = document.getElementById(boxId);
+  if (file && box) box.innerHTML = `<img class="post-media" style="width:100%;margin:6px 0;border-radius:10px" src="${URL.createObjectURL(file)}" alt="Vista previa">
+    <p class="muted">Así se verá. Toca «Guardar cambios».</p>`;
+};
 window.previewProfilePhoto = input => {
   const file = input.files[0], box = document.getElementById("pPhotoPreview");
-  if (file && box) box.innerHTML = `<img class="post-media" src="${URL.createObjectURL(file)}" alt="Tu nueva foto">
+  if (file && box) box.innerHTML = `<img class="post-media" style="width:100%;margin:6px 0;border-radius:10px" src="${URL.createObjectURL(file)}" alt="Tu nueva foto">
     <p class="muted">Así se verá tu foto. Toca «Guardar cambios».</p>`;
 };
 window.saveProfile = async () => {
@@ -362,18 +530,44 @@ window.saveProfile = async () => {
   if (!name) return alert("Escribe tu nombre visible.");
   try {
     if (btn) { btn.disabled = true; btn.textContent = "Guardando…"; }
+    const cover = document.getElementById("pCover").files[0];
+    if (cover) await api("/api/me/cover", { method: "POST", body: { dataUrl: await fileToDataUrl(cover) } });
     const file = document.getElementById("pPhoto").files[0];
     if (file) await api("/api/me/photo", { method: "POST", body: { dataUrl: await fileToDataUrl(file) } });
     await api("/api/me", { method: "POST", body: { name,
-      city: document.getElementById("pCity").value, bio: document.getElementById("pBio").value } });
+      city: document.getElementById("pCity").value, bio: document.getElementById("pBio").value,
+      work: document.getElementById("pWork").value, studies: document.getElementById("pStudies").value,
+      relationship: document.getElementById("pRelationship").value,
+      birthdayDay: document.getElementById("pBirthDay").value || null,
+      birthdayMonth: document.getElementById("pBirthMonth").value || null } });
     me = (await api("/api/me")).user;
     alert("✅ Perfil guardado: " + me.name);
-    render();
+    profileId = me.id; profileTab = "posts"; render();
   } catch (e) {
     if (btn) { btn.disabled = false; btn.textContent = "Guardar cambios"; }
     alert("No se pudo guardar: " + e.message);
   }
 };
+// ---------- Buscador ----------
+async function searchView() {
+  shell(`<h2>🔍 Buscar</h2><p class="muted">Buscando «${esc(searchTerm)}»…</p>`);
+  const d = await api(`/api/search?q=${encodeURIComponent(searchTerm)}`).catch(() => ({ people: [], groups: [] }));
+  shell(`<h2>🔍 Resultados para «${esc(searchTerm)}»</h2>
+    <h3>Personas</h3>
+    ${d.people.map(u => `<div class="card person">
+      <div onclick="openProfile(${u.id})" style="cursor:pointer">${avatar(u.name, u.photoMediaId)}</div>
+      <div class="grow"><b onclick="openProfile(${u.id})" style="cursor:pointer">${esc(u.name)}</b>
+      ${u.premium ? '<span class="badge">PREMIUM</span>' : ""}
+      <div class="muted">${esc(u.city)} ${esc(u.bio)}</div></div></div>`).join("")
+      || '<div class="card muted">Nadie con ese nombre o ciudad.</div>'}
+    <h3>Grupos</h3>
+    ${d.groups.map(g => `<div class="card"><b>${esc(g.name)}</b>
+      <div class="muted">${esc(g.description)} · ${g.members} miembros</div>
+      <div class="actions">${g.joined
+        ? `<button class="small" onclick="groupOpen=${g.id};view='feed';render()">Ver publicaciones</button>`
+        : `<button class="small" onclick="joinGroup(${g.id})">Unirme</button>`}</div></div>`).join("")
+      || '<div class="card muted">Sin grupos con ese nombre.</div>'}`);
+}
 window.payCard = async () => { const d = await api("/api/premium/checkout", { method: "POST", body: {} }); location.href = d.url; };
 window.logout = async () => { await api("/api/auth/logout", { method: "POST", body: {} }).catch(() => {}); try { localStorage.removeItem("plaza_token"); } catch {} me = null; render(); };
 async function loadAdmin() {
