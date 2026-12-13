@@ -16,12 +16,25 @@ async function api(path, opts = {}) {
   if (!r.ok) throw Object.assign(new Error(data.error || "Algo falló."), { data });
   return data;
 }
+// ---------- Nada se descarga desde la app ----------
+// Fotos y videos solo se ven: sin botón de descarga, sin clic derecho ni
+// pulsación larga para guardar, sin arrastrar. Excepción: Salvador como
+// fundador sí puede descargar si quiere (me.founder).
+const canDownload = () => !!(me && me.founder);
+const nd = () => canDownload() ? "" : 'draggable="false" oncontextmenu="return false"';
+const ndv = () => canDownload() ? "" : 'draggable="false" oncontextmenu="return false" controlsList="nodownload noremoteplayback" disablePictureInPicture';
+for (const ev of ["contextmenu", "dragstart"]) {
+  document.addEventListener(ev, e => {
+    if (canDownload()) return;
+    if (e.target && e.target.closest && e.target.closest("img, video")) e.preventDefault();
+  }, true);
+}
 const hasActiveStory = authorId => !!authorId && lastStories.some(st => st.authorId === authorId);
 const avatar = (name, photo, authorId = null, profileVideo = null) => {
   const active = hasActiveStory(authorId);
   const media = profileVideo
-    ? `<video src="/media/${profileVideo}" ${photo ? `poster="/media/${photo}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata" aria-label="Foto de perfil en movimiento"></video>`
-    : photo ? `<img src="/media/${photo}" alt="">` : esc((name || "?")[0].toUpperCase());
+    ? `<video ${ndv()} src="/media/${profileVideo}" ${photo ? `poster="/media/${photo}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata" aria-label="Foto de perfil en movimiento"></video>`
+    : photo ? `<img ${nd()} src="/media/${photo}" alt="">` : esc((name || "?")[0].toUpperCase());
   return `<div class="avatar${active ? " has-story" : ""}"${active ? ` title="Ver historia" onclick="openStoryByAuthor(event,${authorId})"` : ""}>${media}</div>`;
 };
 const timeAgo = (iso) => {
@@ -112,6 +125,7 @@ window.doSearch = term => { searchTerm = term.trim(); view = "search"; render();
 
 async function render() {
   try { if (!me) me = (await api("/api/me")).user; } catch { me = null; }
+  document.body.classList.toggle("no-download", !canDownload());
   if (!me) return loginView();
   startCallPolling();
   ({ feed: feedView, welcome: welcomeView, dating: datingView, swing: swingView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
@@ -220,8 +234,8 @@ function postCard(p) { lastPosts[p.id] = p;
          <button class="small" onclick="previewPost(${p.id})">Vista previa de 1 segundo</button>
          <div class="muted">Una sola vez. Después, ${p.creatorId ? "suscripción a la creadora" : "Premium $69 los primeros 3 meses, después $89"}.</div></div>`)
     : p.mediaId ? (String(p.mediaMime).startsWith("video")
-        ? `<video class="post-media" src="/media/${p.mediaId}" controls playsinline></video>`
-        : `<img class="post-media" src="/media/${p.mediaId}" alt="">`) : "";
+        ? `<video ${ndv()} class="post-media" src="/media/${p.mediaId}" controls playsinline></video>`
+        : `<img ${nd()} class="post-media" src="/media/${p.mediaId}" alt="">`) : "";
   return `<article class="card post">
     <div class="post-head">
       <div onclick="openProfile(${p.authorId})" style="cursor:pointer">${avatar(p.authorName, p.authorPhoto, p.authorId, p.authorProfileVideo)}</div>
@@ -251,15 +265,15 @@ async function feedView() {
     <input id="storyFile" type="file" accept="image/*,video/*" style="display:none" onchange="publishStoryFile(this)">
     <div class="stories">
       <div class="story create" onclick="document.getElementById('storyFile').click()">
-        <div class="photo">${me.profileVideoMediaId ? `<video src="/media/${me.profileVideoMediaId}" ${me.photoMediaId ? `poster="/media/${me.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : me.photoMediaId ? `<img src="/media/${me.photoMediaId}" alt="">` : "👤"}</div>
+        <div class="photo">${me.profileVideoMediaId ? `<video ${ndv()} src="/media/${me.profileVideoMediaId}" ${me.photoMediaId ? `poster="/media/${me.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : me.photoMediaId ? `<img ${nd()} src="/media/${me.photoMediaId}" alt="">` : "👤"}</div>
         <div class="plus">+</div><div class="label">Crear historia</div>
       </div>
       ${lastStories.map(st => `<div class="story" onclick="openStory(${st.id})" title="Ver historia de ${esc(st.authorName)}">
         ${st.covered ? `<div style="height:100%;display:flex;align-items:center;justify-content:center;font-size:34px">🔞</div>`
-          : st.mediaId && String(st.mediaMime).startsWith("image") ? `<img src="/media/${st.mediaId}" alt="">`
-          : st.mediaId && String(st.mediaMime).startsWith("video") ? `<video src="/media/${st.mediaId}" muted playsinline preload="metadata"></video>`
+          : st.mediaId && String(st.mediaMime).startsWith("image") ? `<img ${nd()} src="/media/${st.mediaId}" alt="">`
+          : st.mediaId && String(st.mediaMime).startsWith("video") ? `<video ${ndv()} src="/media/${st.mediaId}" muted playsinline preload="metadata"></video>`
           : `<div style="height:100%;display:flex;align-items:center;justify-content:center;padding:14px;text-align:center">${esc(st.body)}</div>`}
-        <div class="savatar">${st.authorProfileVideo ? `<video src="/media/${st.authorProfileVideo}" ${st.authorPhoto ? `poster="/media/${st.authorPhoto}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : st.authorPhoto ? `<img src="/media/${st.authorPhoto}" alt="">` : esc((st.authorName || "?")[0].toUpperCase())}</div>
+        <div class="savatar">${st.authorProfileVideo ? `<video ${ndv()} src="/media/${st.authorProfileVideo}" ${st.authorPhoto ? `poster="/media/${st.authorPhoto}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : st.authorPhoto ? `<img ${nd()} src="/media/${st.authorPhoto}" alt="">` : esc((st.authorName || "?")[0].toUpperCase())}</div>
         <div class="sname">${esc(st.authorName)}</div></div>`).join("")}
     </div>
     <div class="composer">
@@ -327,14 +341,14 @@ window.openStory = id => {
   const media = st.covered
     ? `<div class="story-covered">🔞<br><b>Contenido de adultos</b><br><span>Con Premium lo ves sin límite.</span></div>`
     : st.mediaId && String(st.mediaMime).startsWith("video")
-      ? `<video class="story-view-media" src="/media/${st.mediaId}" controls autoplay playsinline></video>`
+      ? `<video ${ndv()} class="story-view-media" src="/media/${st.mediaId}" controls autoplay playsinline></video>`
       : st.mediaId
-        ? `<img class="story-view-media" src="/media/${st.mediaId}" alt="">`
+        ? `<img ${nd()} class="story-view-media" src="/media/${st.mediaId}" alt="">`
         : `<div class="story-view-text">${esc(st.body)}</div>`;
   viewer.innerHTML = `<div class="story-viewer" onclick="if(event.target===this)closeStory()">
     <div class="story-view-card">
       <div class="story-view-head">
-        <div class="avatar has-story">${st.authorProfileVideo ? `<video src="/media/${st.authorProfileVideo}" ${st.authorPhoto ? `poster="/media/${st.authorPhoto}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : st.authorPhoto ? `<img src="/media/${st.authorPhoto}" alt="">` : esc((st.authorName || "?")[0].toUpperCase())}</div>
+        <div class="avatar has-story">${st.authorProfileVideo ? `<video ${ndv()} src="/media/${st.authorProfileVideo}" ${st.authorPhoto ? `poster="/media/${st.authorPhoto}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : st.authorPhoto ? `<img ${nd()} src="/media/${st.authorPhoto}" alt="">` : esc((st.authorName || "?")[0].toUpperCase())}</div>
         <div class="grow"><b>${esc(st.authorName)}</b><div class="muted">${timeAgo(st.createdAt)} · Historia 24 h</div></div>
         <button class="ghost small" onclick="closeStory()" aria-label="Cerrar">✕</button>
       </div>
@@ -376,8 +390,8 @@ window.previewPost = async id => {
   try {
     const d = await api(`/api/posts/${id}/preview`, { method: "POST", body: {} });
     const media = d.mediaId ? (String(d.mediaMime).startsWith("video")
-      ? `<video class="post-media" src="/media/${d.mediaId}" autoplay muted playsinline></video>`
-      : `<img class="post-media" src="/media/${d.mediaId}" alt="">`) : "";
+      ? `<video ${ndv()} class="post-media" src="/media/${d.mediaId}" autoplay muted playsinline></video>`
+      : `<img ${nd()} class="post-media" src="/media/${d.mediaId}" alt="">`) : "";
     box.innerHTML = `${d.body ? `<p>${esc(d.body)}</p>` : ""}${media}`;
     if (!d.unlimited) setTimeout(() => { box.innerHTML = payGate(id, lastPosts[id]); }, 1000);
   } catch (e) { box.innerHTML = payGate(id, lastPosts[id]); }
@@ -468,8 +482,8 @@ async function chatView() {
      ${m.locked ? `<div class="covered">🔞 Mensaje pagado<br><b>$${m.price} para destaparlo</b><br>
        <button class="small" onclick="unlockMsg(${m.id})">Pagar $${m.price}</button><div id="unlock-${m.id}"></div></div>`
        : m.mediaId ? (String(m.mediaMime).startsWith("video")
-         ? `<video class="post-media" src="/media/${m.mediaId}" controls playsinline></video>`
-         : `<img class="post-media" src="/media/${m.mediaId}" alt="">`) : ""}</div>`).join("") +
+         ? `<video ${ndv()} class="post-media" src="/media/${m.mediaId}" controls playsinline></video>`
+         : `<img ${nd()} class="post-media" src="/media/${m.mediaId}" alt="">`) : ""}</div>`).join("") +
     (d.canReply === false
       ? `<div class="card muted">🔒 ${esc(chatWith.name)} puede enviarte mensajes, pero solo puedes responderle si te acepta como amigo o te escribe directamente.</div>`
       : `<div class="row"><input id="msgBody" placeholder="Escribe un mensaje">
@@ -489,8 +503,8 @@ function callOverlay(title, status) {
   if (!el) { el = document.createElement("div"); el.id = "callOverlay"; el.className = "call-overlay"; document.body.appendChild(el); }
   el.innerHTML = `<div class="call-card">
     <h2>📹 ${esc(title)}</h2><p class="muted" id="callStatus">${esc(status)}</p>
-    <video id="remoteVideo" class="call-remote" autoplay playsinline></video>
-    <video id="localVideo" class="call-local" autoplay muted playsinline></video>
+    <video ${ndv()} id="remoteVideo" class="call-remote" autoplay playsinline></video>
+    <video ${ndv()} id="localVideo" class="call-local" autoplay muted playsinline></video>
     <div class="row" style="justify-content:center;margin-top:12px">
       <button class="ghost" onclick="toggleCallMute()" id="muteBtn">🔇 Silenciar</button>
       <button class="ghost" onclick="toggleCallCam()" id="camBtn">📷 Apagar cámara</button>
@@ -811,17 +825,17 @@ async function profileView() {
           || '<p class="muted">Agrega tu trabajo, estudios, ciudad y cumpleaños con «Editar perfil».</p>'}</div></div>` : ""}
       ${d.friends.length ? `<div class="card"><h3>Amigos · ${d.friendCount}</h3>
         <div class="grid3">${d.friends.slice(0, 6).map(f => `<div class="cell" onclick="openProfile(${f.id})">
-          ${f.profileVideoMediaId ? `<video class="grid-video" src="/media/${f.profileVideoMediaId}" ${f.photoMediaId ? `poster="/media/${f.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : f.photoMediaId ? `<img src="/media/${f.photoMediaId}" alt="">` : `<div class="initial">${esc((f.name || "?")[0].toUpperCase())}</div>`}
+          ${f.profileVideoMediaId ? `<video ${ndv()} class="grid-video" src="/media/${f.profileVideoMediaId}" ${f.photoMediaId ? `poster="/media/${f.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : f.photoMediaId ? `<img ${nd()} src="/media/${f.photoMediaId}" alt="">` : `<div class="initial">${esc((f.name || "?")[0].toUpperCase())}</div>`}
           <div class="cap">${esc(f.name)}</div></div>`).join("")}</div></div>` : ""}
       <h2>Publicaciones</h2>
       ${d.posts.map(postCard).join("") || '<div class="card center muted">Todavía no hay publicaciones.</div>'}`,
     photos: `<div class="card"><h3>Fotos</h3>
       ${d.photos.length ? `<div class="grid3">${d.photos.map(ph =>
-        `<div class="cell"><img src="/media/${ph.mediaId}" alt=""></div>`).join("")}</div>`
+        `<div class="cell"><img ${nd()} src="/media/${ph.mediaId}" alt=""></div>`).join("")}</div>`
         : '<p class="muted">Todavía no hay fotos. Sube tu foto de perfil, tu portada o publica una foto.</p>'}</div>`,
     friends: `<div class="card"><h3>Amigos · ${d.friendCount}</h3>
       ${d.friends.length ? `<div class="grid3">${d.friends.map(f => `<div class="cell" onclick="openProfile(${f.id})">
-        ${f.profileVideoMediaId ? `<video class="grid-video" src="/media/${f.profileVideoMediaId}" ${f.photoMediaId ? `poster="/media/${f.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : f.photoMediaId ? `<img src="/media/${f.photoMediaId}" alt="">` : `<div class="initial">${esc((f.name || "?")[0].toUpperCase())}</div>`}
+        ${f.profileVideoMediaId ? `<video ${ndv()} class="grid-video" src="/media/${f.profileVideoMediaId}" ${f.photoMediaId ? `poster="/media/${f.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : f.photoMediaId ? `<img ${nd()} src="/media/${f.photoMediaId}" alt="">` : `<div class="initial">${esc((f.name || "?")[0].toUpperCase())}</div>`}
         <div class="cap">${esc(f.name)}</div></div>`).join("")}</div>`
         : '<p class="muted">Todavía no hay amigos aquí. Busca gente en la pestaña Gente.</p>'}</div>`,
     info: `<div class="card"><h3>Información</h3>
@@ -837,8 +851,8 @@ async function profileView() {
   shell(`
     <div class="profile-head">
       <div class="cover">${u.coverVideoMediaId
-          ? `<video class="cover-video" style="${coverStyle(u)}" src="/media/${u.coverVideoMediaId}" ${u.coverMediaId ? `poster="/media/${u.coverMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata" aria-label="Portada en movimiento"></video>`
-          : u.coverMediaId ? `<img style="${coverStyle(u)}" src="/media/${u.coverMediaId}" alt="">` : ""}
+          ? `<video ${ndv()} class="cover-video" style="${coverStyle(u)}" src="/media/${u.coverVideoMediaId}" ${u.coverMediaId ? `poster="/media/${u.coverMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata" aria-label="Portada en movimiento"></video>`
+          : u.coverMediaId ? `<img ${nd()} style="${coverStyle(u)}" src="/media/${u.coverMediaId}" alt="">` : ""}
         ${isMe ? `<button class="edit-cover" onclick="document.getElementById('coverFile').click()">📷 Foto de portada</button>
         <button class="edit-cover edit-cover-video" onclick="document.getElementById('coverVideoFile').click()">🎬 Video de portada</button>
         ${(me.coverVideoMediaId || me.coverMediaId) ? `<button class="edit-cover edit-cover-adjust" onclick="openCoverEditor()">🎯 Ajustar portada</button>` : ""}
@@ -846,7 +860,7 @@ async function profileView() {
         <input id="coverVideoFile" type="file" accept="video/*" style="display:none" onchange="saveCoverVideoOnly(this)">` : ""}
       </div>
       <div class="profile-main">
-        <div class="profile-photo${profileHasStory ? " has-story" : ""}"${profileHasStory ? ` title="Ver historia" onclick="openStoryByAuthor(event,${u.id})"` : ""}>${u.profileVideoMediaId ? `<video src="/media/${u.profileVideoMediaId}" ${u.photoMediaId ? `poster="/media/${u.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : u.photoMediaId ? `<img src="/media/${u.photoMediaId}" alt="">` : esc((u.name || "?")[0].toUpperCase())}</div>
+        <div class="profile-photo${profileHasStory ? " has-story" : ""}"${profileHasStory ? ` title="Ver historia" onclick="openStoryByAuthor(event,${u.id})"` : ""}>${u.profileVideoMediaId ? `<video ${ndv()} src="/media/${u.profileVideoMediaId}" ${u.photoMediaId ? `poster="/media/${u.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : u.photoMediaId ? `<img ${nd()} src="/media/${u.photoMediaId}" alt="">` : esc((u.name || "?")[0].toUpperCase())}</div>
         ${profileHasStory ? `<p class="muted center" style="margin:6px 0 0">Toca la foto para ver su historia</p>` : ""}
         <div class="profile-name">${esc(u.name)} ${u.premium ? '<span class="badge">PREMIUM</span>' : ""}</div>
         ${u.bio ? `<div class="profile-bio">${esc(u.bio)}</div>` : ""}
@@ -908,8 +922,8 @@ window.openCoverEditor = (file = null, kind = null, returnToEdit = false) => {
     <h3 style="margin-top:0">🎯 Ajusta tu portada</h3>
     <p class="muted">Arrastra ${isVideo ? "el video" : "la foto"} para encuadrarla según la toma y usa el zoom si quieres acercar.</p>
     <div class="cover-frame" id="coverFrame">${isVideo
-      ? `<video id="coverFrameMedia" src="${src}" autoplay muted loop playsinline ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}"></video>`
-      : `<img id="coverFrameMedia" src="${src}" alt="">`}</div>
+      ? `<video ${ndv()} id="coverFrameMedia" src="${src}" autoplay muted loop playsinline ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}"></video>`
+      : `<img ${nd()} id="coverFrameMedia" src="${src}" alt="">`}</div>
     <label class="muted">Zoom</label>
     <input id="coverZoom" type="range" min="1" max="3" step="0.01" value="${coverEdit.zoom}" oninput="coverZoomInput(this.value)">
     <div class="row"><button class="ghost grow" onclick="closeCoverEditor()">Cancelar</button>
@@ -996,7 +1010,7 @@ window.previewCoverVideo = async input => {
   if (!file || !box) return;
   try {
     const duration = await videoDuration(file);
-    box.innerHTML = `<video class="cover-video-preview" src="${URL.createObjectURL(file)}" autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline></video>
+    box.innerHTML = `<video ${ndv()} class="cover-video-preview" src="${URL.createObjectURL(file)}" autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline></video>
       <p class="muted">Dura ${Math.round(duration)} segundos. Se verá en bucle sin sonido en tu portada${duration > 99 ? ", recortado a 1:39" : ""}. Toca «Guardar cambios».</p>`;
   } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; input.value = ""; }
 };
@@ -1043,11 +1057,11 @@ window.editProfileView = () => {
   shell(`<h2>✏️ Editar perfil</h2>
     <div class="card">
     <label class="muted">Foto de portada (amplia, ajustable según la toma)</label>
-    ${me.coverMediaId ? `<img class="post-media" style="width:100%;margin:6px 0;border-radius:10px" src="/media/${me.coverMediaId}" alt="">` : ""}
+    ${me.coverMediaId ? `<img ${nd()} class="post-media" style="width:100%;margin:6px 0;border-radius:10px" src="/media/${me.coverMediaId}" alt="">` : ""}
     <input id="pCover" type="file" accept="image/*" onchange="coverFromEdit(this,'image')">
     <div id="pCoverPreview" class="center"></div>
     <label class="muted">🎬 Video de portada en movimiento (de 1 segundo a 1:39; bucle sin sonido, ajustable según la toma)</label>
-    ${me.coverVideoMediaId ? `<video class="cover-video-preview" src="/media/${me.coverVideoMediaId}" ${me.coverMediaId ? `poster="/media/${me.coverMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>
+    ${me.coverVideoMediaId ? `<video ${ndv()} class="cover-video-preview" src="/media/${me.coverVideoMediaId}" ${me.coverMediaId ? `poster="/media/${me.coverMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>
     <button class="ghost small" onclick="removeCoverVideo()">Quitar video de portada</button>` : ""}
     <input id="pCoverVideo" type="file" accept="video/*" onchange="coverFromEdit(this,'video')">
     <div id="pCoverVideoPreview" class="center"></div>
@@ -1055,7 +1069,7 @@ window.editProfileView = () => {
     <input id="pPhoto" type="file" accept="image/*" onchange="previewProfilePhoto(this)">
     <div id="pPhotoPreview" class="center"></div>
     <label class="muted">🎬 Video de perfil en movimiento (de 1 segundo a 1:39; se reproduce en bucle sin sonido)</label>
-    ${me.profileVideoMediaId ? `<video class="profile-video-preview" src="/media/${me.profileVideoMediaId}" ${me.photoMediaId ? `poster="/media/${me.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>
+    ${me.profileVideoMediaId ? `<video ${ndv()} class="profile-video-preview" src="/media/${me.profileVideoMediaId}" ${me.photoMediaId ? `poster="/media/${me.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>
     <button class="ghost small" onclick="removeProfileVideo()">Quitar video de perfil</button>` : ""}
     <input id="pProfileVideo" type="file" accept="video/*" onchange="previewProfileVideo(this)">
     <div id="pProfileVideoPreview" class="center"></div>
@@ -1085,12 +1099,12 @@ window.editProfileView = () => {
 };
 window.previewEditPhoto = (input, boxId) => {
   const file = input.files[0], box = document.getElementById(boxId);
-  if (file && box) box.innerHTML = `<img class="post-media" style="width:100%;margin:6px 0;border-radius:10px" src="${URL.createObjectURL(file)}" alt="Vista previa">
+  if (file && box) box.innerHTML = `<img ${nd()} class="post-media" style="width:100%;margin:6px 0;border-radius:10px" src="${URL.createObjectURL(file)}" alt="Vista previa">
     <p class="muted">Así se verá. Toca «Guardar cambios».</p>`;
 };
 window.previewProfilePhoto = input => {
   const file = input.files[0], box = document.getElementById("pPhotoPreview");
-  if (file && box) box.innerHTML = `<img class="post-media" style="width:100%;margin:6px 0;border-radius:10px" src="${URL.createObjectURL(file)}" alt="Tu nueva foto">
+  if (file && box) box.innerHTML = `<img ${nd()} class="post-media" style="width:100%;margin:6px 0;border-radius:10px" src="${URL.createObjectURL(file)}" alt="Tu nueva foto">
     <p class="muted">Así se verá tu foto. Toca «Guardar cambios».</p>`;
 };
 window.previewProfileVideo = async input => {
@@ -1102,7 +1116,7 @@ window.previewProfileVideo = async input => {
       box.innerHTML = `<p class="error">No se pudo leer ese video.</p>`;
       input.value = ""; return;
     }
-    box.innerHTML = `<video class="profile-video-preview" src="${URL.createObjectURL(file)}" autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline></video>
+    box.innerHTML = `<video ${ndv()} class="profile-video-preview" src="${URL.createObjectURL(file)}" autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline></video>
       <p class="muted">Dura ${Math.round(duration)} segundos. Se verá en bucle sin sonido${duration > 99 ? ", recortado a 1:39" : ""}. Toca «Guardar cambios».</p>`;
   } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; input.value = ""; }
 };
@@ -1174,8 +1188,8 @@ async function loadAdmin() {
     `<h3>Creadoras: cobrado $${d.creatorTotals?.gross||0} · tu 21% $${d.creatorTotals?.commission||0} · para ellas $${d.creatorTotals?.net||0}</h3>
      <h4>Verificaciones pendientes (${(d.pendingVerifications||[]).length})</h4>` +
     ((d.pendingVerifications||[]).map(c => `<div class="card"><b>${esc(c.name)}</b> ${esc(c.email)} · $${c.price_mxn}/mes
-      <div class="row"><img class="post-media" src="/media/${c.id_media_id}" alt="identificación">
-      <img class="post-media" src="/media/${c.selfie_media_id}" alt="selfie"></div>
+      <div class="row"><img ${nd()} class="post-media" src="/media/${c.id_media_id}" alt="identificación">
+      <img ${nd()} class="post-media" src="/media/${c.selfie_media_id}" alt="selfie"></div>
       <div class="actions"><button class="small" onclick="verifyCreator(${c.user_id},true)">Aprobar ✓</button>
       <button class="ghost small" onclick="verifyCreator(${c.user_id},false)">Rechazar</button></div></div>`).join("")
       || '<p class="muted">Sin verificaciones pendientes.</p>') +
@@ -1337,7 +1351,7 @@ function datingCard(p) {
       : `<div class="covered">🔞 Foto de adultos<br>
         <button class="small" data-media="${p.previewMediaId}" onclick="datingPreview(this,${p.userId})">Vista previa de 1 segundo</button>
         <div class="muted">Una sola vez. Después, Premium $69 los primeros 3 meses, después $89.</div></div>`)
-    : p.photoMediaId ? `<img class="post-media" src="/media/${p.photoMediaId}" alt="">` : "";
+    : p.photoMediaId ? `<img ${nd()} class="post-media" src="/media/${p.photoMediaId}" alt="">` : "";
   return `<article class="card">${photo}
     <h3>${esc(p.name)}, ${p.age} ${p.boosted ? "🚀" : ""}</h3>
     <div class="muted">📍 ${esc(p.city)}${p.state ? ", " + esc(p.state) : ""}, ${esc(p.country)}${p.distanceKm != null ? ` · a ${p.distanceKm} km` : ""}</div>
@@ -1357,7 +1371,7 @@ window.datingPreview = async (btn, userId) => {
     const mediaId = btn.dataset.media;
     if (!mediaId) { alert("Actualiza la página para ver la previa."); return; }
     const d = await api(`/api/dating/preview/${mediaId}`, { method: "POST", body: {} });
-    card.querySelector(".covered").outerHTML = `<img class="post-media" src="/media/${d.mediaId}" alt="">`;
+    card.querySelector(".covered").outerHTML = `<img ${nd()} class="post-media" src="/media/${d.mediaId}" alt="">`;
     if (!d.unlimited) setTimeout(() => render(), 1000);
   } catch (e) { alert(e.message); render(); }
 };
@@ -1426,8 +1440,8 @@ async function datingChatView() {
         : `<div class="covered">🔞 Contenido de adultos<br>
            <button class="small" data-media="${m.previewMediaId}" onclick="datingMsgPreview(this)">Vista previa de 1 segundo</button></div>`)
         : m.mediaId ? (String(m.mediaMime).startsWith("video")
-          ? `<video class="post-media" src="/media/${m.mediaId}" controls playsinline></video>`
-          : `<img class="post-media" src="/media/${m.mediaId}" alt="">`) : ""}</div>`).join("") +
+          ? `<video ${ndv()} class="post-media" src="/media/${m.mediaId}" controls playsinline></video>`
+          : `<img ${nd()} class="post-media" src="/media/${m.mediaId}" alt="">`) : ""}</div>`).join("") +
     `<div class="card"><input id="dMsg" placeholder="Escribe un mensaje">
      <input id="dMsgFile" type="file" accept="image/*,video/*">
      <label class="check"><input type="checkbox" id="dMsgAdult"><span>🔞 Foto de adultos</span></label>
@@ -1435,7 +1449,7 @@ async function datingChatView() {
 }
 window.datingMsgPreview = async btn => {
   try { const d = await api(`/api/dating/preview/${btn.dataset.media}`, { method: "POST", body: {} });
-    btn.closest(".covered").outerHTML = `<img class="post-media" src="/media/${d.mediaId}" alt="">`;
+    btn.closest(".covered").outerHTML = `<img ${nd()} class="post-media" src="/media/${d.mediaId}" alt="">`;
     if (!d.unlimited) setTimeout(() => render(), 1000);
   } catch (e) { alert(e.message); render(); }
 };
@@ -1487,7 +1501,7 @@ function swingCard(p) {
       : `<div class="covered">🔞 Foto de adultos<br>
         <button class="small" data-media="${p.previewMediaId}" onclick="swingPreview(this)">Vista previa de 1 segundo</button>
         <div class="muted">Una sola vez. Después, Premium $69 los primeros 3 meses, después $89.</div></div>`)
-    : p.photoMediaId ? `<img class="post-media" src="/media/${p.photoMediaId}" alt="">` : "";
+    : p.photoMediaId ? `<img ${nd()} class="post-media" src="/media/${p.photoMediaId}" alt="">` : "";
   const partner = p.partnerName ? ` con ${esc(p.partnerName)}${p.partnerAge ? ", " + p.partnerAge : ""}` : "";
   return `<article class="card">${photo}
     <h3>${esc(p.name)}, ${p.age}${partner} ${p.boosted ? "🚀" : ""}</h3>
@@ -1506,7 +1520,7 @@ function swingCard(p) {
 }
 window.swingPreview = async btn => {
   try { const d = await api(`/api/dating/preview/${btn.dataset.media}`, { method: "POST", body: {} });
-    btn.closest(".covered").outerHTML = `<img class="post-media" src="/media/${d.mediaId}" alt="">`;
+    btn.closest(".covered").outerHTML = `<img ${nd()} class="post-media" src="/media/${d.mediaId}" alt="">`;
     if (!d.unlimited) setTimeout(() => render(), 1000);
   } catch (e) { alert(e.message); render(); }
 };
@@ -1579,8 +1593,8 @@ async function swingChatView() {
         : `<div class="covered">🔞 Contenido de adultos<br>
            <button class="small" data-media="${m.previewMediaId}" onclick="swingPreview(this)">Vista previa de 1 segundo</button></div>`)
         : m.mediaId ? (String(m.mediaMime).startsWith("video")
-          ? `<video class="post-media" src="/media/${m.mediaId}" controls playsinline></video>`
-          : `<img class="post-media" src="/media/${m.mediaId}" alt="">`) : ""}</div>`).join("") +
+          ? `<video ${ndv()} class="post-media" src="/media/${m.mediaId}" controls playsinline></video>`
+          : `<img ${nd()} class="post-media" src="/media/${m.mediaId}" alt="">`) : ""}</div>`).join("") +
     `<div class="card"><input id="sMsg" placeholder="Escribe un mensaje">
      <input id="sMsgFile" type="file" accept="image/*,video/*">
      <label class="check"><input type="checkbox" id="sMsgAdult"><span>🔞 Foto de adultos</span></label>

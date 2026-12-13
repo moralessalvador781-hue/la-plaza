@@ -631,5 +631,31 @@ check("cliente: cambiar cámara frontal/trasera sin cortar la llamada",
   appJs9.includes("deviceId: { exact:") && appJs9.includes("No se pudo cambiar de cámara"));
 
 
+
+// Nada se descarga desde la app (excepto el fundador)
+const appJs10 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+const css10 = await fetch(BASE + "/styles.css").then(r => r.text()).catch(() => "");
+check("cliente: videos sin botón de descarga ni PiP",
+  appJs10.includes('controlsList="nodownload noremoteplayback"') && appJs10.includes("disablePictureInPicture"));
+check("cliente: sin clic derecho ni arrastre en fotos/videos",
+  appJs10.includes('draggable="false"') && appJs10.includes('oncontextmenu="return false"') &&
+  appJs10.includes('"contextmenu"') && appJs10.includes('"dragstart"'));
+check("cliente: sin pulsación larga para guardar (iPhone)",
+  css10.includes("body.no-download img") && css10.includes("-webkit-touch-callout:none"));
+check("cliente: el fundador sí puede descargar (excepción)",
+  appJs10.includes("canDownload") && appJs10.includes("me.founder") &&
+  appJs10.includes('classList.toggle("no-download", !canDownload())'));
+check("cliente: ningún enlace/botón de descarga de media",
+  !appJs10.includes(" download=") && !appJs10.includes("downloadMedia"));
+const mediaResp = await fetch(BASE + "/media/" + mediaId,
+  { headers: { Authorization: "Bearer " + (ana.r2.data.token || "") } });
+check("servidor: media solo inline, no descargable",
+  mediaResp.status === 200 &&
+  (mediaResp.headers.get("content-disposition") || "").startsWith("inline") &&
+  mediaResp.headers.get("x-content-type-options") === "nosniff");
+check("ver y publicar sigue funcionando tras el bloqueo",
+  (await ana.c("/api/posts", { method: "POST", body: { body: "sigo publicando", dataUrl: png } })).status === 200 &&
+  (await ana.c("/api/feed")).status === 200);
+
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);

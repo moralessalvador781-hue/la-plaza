@@ -183,3 +183,7 @@ label.check input{width:auto;margin-top:3px}
 .call-card{width:min(560px,100%);background:#242526;border-radius:18px;padding:16px;box-shadow:0 18px 50px rgba(0,0,0,.55);position:relative}
 .call-remote{width:100%;height:min(58vh,480px);object-fit:cover;background:#000;border-radius:14px;display:block}
 .call-local{position:absolute;right:26px;bottom:86px;width:104px;height:140px;object-fit:cover;background:#111;border-radius:12px;border:2px solid #3e4042}
+
+/* Nada se descarga: sin pulsación larga para guardar en iPhone ni arrastre.
+   El fundador no lleva la clase no-download y sí puede descargar. */
+body.no-download img,body.no-download video{-webkit-touch-callout:none;-webkit-user-drag:none;user-select:none}

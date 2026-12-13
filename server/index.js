@@ -371,6 +371,9 @@ app.get("/media/:id", requireUser, async (req, res) => {
   const blocked = await blockedIds(req.user.id);
   if (blocked.includes(media.owner_id) && media.owner_id !== req.user.id) return res.status(403).end();
   res.setHeader("Content-Type", media.mime);
+  // Solo para ver en la app, nunca como archivo descargable.
+  res.setHeader("Content-Disposition", "inline");
+  res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Cache-Control", media.adult ? "private, no-store" : "private, max-age=86400");
   res.send(Buffer.from(media.data, "base64"));
 });
