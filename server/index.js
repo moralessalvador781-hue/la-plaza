@@ -54,6 +54,9 @@ const ageOf = (birth) => {
   return a;
 };
 const isPremium = (u) => u && (u.is_founder || (u.premium_until && new Date(u.premium_until) > new Date()));
+const COMMISSION = 0.15; // Salvador se queda 15%; la creadora recibe 85%.
+const splitMoney = (gross) => { const commission = Math.round(gross * COMMISSION); return { commission, net: gross - commission }; };
+const creatorCode = () => Array.from({length:4},()=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[randomInt(32)]).join("");
 const clean = (s, max = 2000) => String(s ?? "").trim().slice(0, max);
 const pubUser = (u) => u && ({ id: u.id, name: u.name, city: u.city, bio: u.bio, photoMediaId: u.photo_media_id,
   premium: isPremium(u), founder: !!u.is_founder });
@@ -199,28 +202,40 @@ app.post("/api/founder/login", async (req, res) => {
 
 // ---------- Media (foto/video, con marca de adultos) ----------
 const MAX_PHOTO = 5 * 1024 * 1024, MAX_VIDEO = 25 * 1024 * 1024;
-async function saveMedia(userId, dataUrl, adult) {
+async function saveMedia(userId, dataUrl, adult, priv = false) {
   const m = String(dataUrl || "").match(/^data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)$/);
   if (!m) throw new Error("Archivo no válido.");
   const mime = m[1], bytes = Buffer.from(m[2], "base64").length;
   if (mime.startsWith("image/") && bytes > MAX_PHOTO) throw new Error("La foto pasa de 5 MB.");
   if (mime.startsWith("video/") && bytes > MAX_VIDEO) throw new Error("El video pasa de 25 MB.");
   if (!mime.startsWith("image/") && !mime.startsWith("video/")) throw new Error("Solo foto o video.");
-  const r = await q("INSERT INTO media (owner_id,mime,data,adult) VALUES ($1,$2,$3,$4) RETURNING id",
-    [userId, mime, m[2], !!adult]);
+  const r = await q("INSERT INTO media (owner_id,mime,data,adult,private) VALUES ($1,$2,$3,$4,$5) RETURNING id",
+    [userId, mime, m[2], !!adult, !!priv]);
   return r.rows[0].id;
 }
 app.get("/media/:id", requireUser, async (req, res) => {
   const r = await q("SELECT * FROM media WHERE id=$1", [Number(req.params.id) || 0]);
   const media = r.rows[0];
   if (!media) return res.status(404).end();
-  if (media.adult && media.owner_id !== req.user.id && !isPremium(req.user)) {
+  if (media.private && media.owner_id !== req.user.id && !req.user.is_founder)
+    return res.status(403).end(); // identificación/selfie: solo creadora y fundador
+  if (media.adult && media.owner_id !== req.user.id && !req.user.is_founder) {
+    const sub = await q(`SELECT 1 FROM creator_subscriptions WHERE creator_id=$1 AND subscriber_id=$2 AND expires_at>now()`,
+      [media.owner_id, req.user.id]);
+    const unlock = await q(`SELECT 1 FROM message_unlocks mu JOIN messages mm ON mm.id=mu.message_id
+      WHERE mm.media_id=$1 AND mu.user_id=$2`, [media.id, req.user.id]);
+    const creatorPost = await q("SELECT 1 FROM posts WHERE media_id=$1 AND creator_id IS NOT NULL", [media.id]);
+    const ppv = await q("SELECT 1 FROM messages WHERE media_id=$1 AND price_mxn IS NOT NULL", [media.id]);
+    if ((creatorPost.rows.length && sub.rows.length) || (ppv.rows.length && unlock.rows.length)) {
+      // acceso pagado a la creadora: sigue
+    } else if (creatorPost.rows.length || ppv.rows.length || !isPremium(req.user)) {
     // Gratis: solo durante su vista previa de 1 segundo (margen de red: 3 s).
     const prev = await q(`SELECT 1 FROM adult_previews ap JOIN posts p ON p.id=ap.post_id
       WHERE ap.user_id=$1 AND p.media_id=$2 AND ap.previewed_at > now()-interval '3 seconds'`,
       [req.user.id, media.id]);
     if (!prev.rows.length)
-      return res.status(402).json({ error: "Paga Premium $89 para seguir viendo.", previewUsed: true });
+      return res.status(402).json({ error: "Suscríbete a la creadora para seguir viendo.", previewUsed: true });
+    }
   }
   const blocked = await blockedIds(req.user.id);
   if (blocked.includes(media.owner_id) && media.owner_id !== req.user.id) return res.status(403).end();
@@ -239,21 +254,24 @@ app.post("/api/me/photo", requireUser, async (req, res) => {
 // ---------- Muro ----------
 function postView(p, viewer) {
   const adult = !!p.adult;
-  const canSee = !adult || isPremium(viewer) || p.author_id === viewer.id;
+  const canSee = !adult || p.author_id === viewer.id || viewer.is_founder ||
+    (p.creator_id ? !!p.subscribed : isPremium(viewer));
   return { id: p.id, authorId: p.author_id, authorName: p.author_name, authorPhoto: p.author_photo,
     authorPremium: p.author_premium_until && new Date(p.author_premium_until) > new Date(),
     groupId: p.group_id, groupName: p.group_name, body: canSee ? p.body : "",
     mediaId: canSee ? p.media_id : null, mediaMime: p.media_mime, adult, covered: adult && !canSee,
-    sharedPostId: p.shared_post_id, previewUsed: !!p.preview_used, likes: Number(p.likes || 0), comments: Number(p.comments || 0),
+    sharedPostId: p.shared_post_id, creatorId: p.creator_id || null, creatorCode: p.creator_code || null, creatorPrice: p.creator_price || null, subscribed: !!p.subscribed, previewUsed: !!p.preview_used, likes: Number(p.likes || 0), comments: Number(p.comments || 0),
     likedByMe: !!p.liked_by_me, createdAt: p.created_at };
 }
 const POST_SQL = `SELECT p.*, u.name AS author_name, u.photo_media_id AS author_photo,
-  u.premium_until AS author_premium_until, g.name AS group_name, m.mime AS media_mime,
+  u.premium_until AS author_premium_until, g.name AS group_name, m.mime AS media_mime, cr.code AS creator_code, cr.price_mxn AS creator_price, (cs.id IS NOT NULL) AS subscribed,
   (ml.user_id IS NOT NULL) AS liked_by_me, (ap.user_id IS NOT NULL) AS preview_used
   FROM posts p JOIN users u ON u.id=p.author_id
   LEFT JOIN likes ml ON ml.post_id=p.id AND ml.user_id=$1
   LEFT JOIN groups g ON g.id=p.group_id LEFT JOIN media m ON m.id=p.media_id
   LEFT JOIN adult_previews ap ON ap.post_id=p.id AND ap.user_id=$1
+  LEFT JOIN creators cr ON cr.user_id=p.creator_id
+  LEFT JOIN creator_subscriptions cs ON cs.creator_id=p.creator_id AND cs.subscriber_id=$1 AND cs.expires_at>now()
   WHERE p.hidden=FALSE AND u.suspended=FALSE`;
 app.get("/api/feed", requireUser, async (req, res) => {
   const scope = req.query.scope === "friends" ? "friends" : "public";
@@ -285,7 +303,14 @@ app.post("/api/posts/:id/preview", requireUser, async (req, res) => {
   if (blocked.includes(post.author_id) && post.author_id !== req.user.id)
     return res.status(403).json({ error: "No puedes ver esta publicación." });
   const full = { ok: true, body: post.body, mediaId: post.media_id, mediaMime: post.media_mime };
-  if (!post.adult || post.author_id === req.user.id || isPremium(req.user))
+  let creator = null, subscribed = false;
+  if (post.creator_id) {
+    creator = (await q("SELECT * FROM creators WHERE user_id=$1", [post.creator_id])).rows[0];
+    subscribed = (await q(`SELECT 1 FROM creator_subscriptions WHERE creator_id=$1 AND subscriber_id=$2 AND expires_at>now()`,
+      [post.creator_id, req.user.id])).rows.length > 0;
+  }
+  if (!post.adult || post.author_id === req.user.id || req.user.is_founder || subscribed ||
+      (!post.creator_id && isPremium(req.user)))
     return res.json({ ...full, unlimited: true });
   const used = await q("SELECT 1 FROM adult_previews WHERE user_id=$1 AND post_id=$2", [req.user.id, id]);
   if (!used.rows.length) {
@@ -293,13 +318,23 @@ app.post("/api/posts/:id/preview", requireUser, async (req, res) => {
     catch { used.rows.push(1); } // otra pestaña ganó la previa
   }
   if (used.rows.length)
-    return res.status(402).json({ error: "Paga Premium $89 para seguir viendo.",
-      previewUsed: true, price: PRICE, priceCard: PRICE_CARD, concept: CONCEPT });
+    return res.status(402).json(post.creator_id
+      ? { error: `Suscríbete por $${creator?.price_mxn} al mes para seguir viendo.`, previewUsed: true,
+          creatorId: post.creator_id, creatorPrice: creator?.price_mxn }
+      : { error: "Paga Premium $89 para seguir viendo.", previewUsed: true,
+          price: PRICE, priceCard: PRICE_CARD, concept: CONCEPT });
   res.json({ ...full, previewSeconds: 1 });
 });
 app.post("/api/posts", requireUser, async (req, res) => {
   try {
-    const body = clean(req.body.body, 2000), adult = req.body.adult === true;
+    const body = clean(req.body.body, 2000);
+    const creatorOnly = req.body.creatorOnly === true;
+    const adult = creatorOnly || req.body.adult === true;
+    if (creatorOnly) {
+      const cr = (await q("SELECT * FROM creators WHERE user_id=$1", [req.user.id])).rows[0];
+      if (!cr || cr.verification_status !== "approved")
+        return res.status(403).json({ error: "Verifica tu mayoría de edad como creadora antes de publicar contenido de adultos para suscriptores." });
+    }
     const groupId = req.body.groupId ? Number(req.body.groupId) : null;
     if (groupId) {
       const member = await q("SELECT 1 FROM group_members WHERE group_id=$1 AND user_id=$2", [groupId, req.user.id]);
@@ -308,8 +343,9 @@ app.post("/api/posts", requireUser, async (req, res) => {
     let mediaId = null;
     if (req.body.dataUrl) mediaId = await saveMedia(req.user.id, req.body.dataUrl, adult);
     if (!body && !mediaId) return res.status(400).json({ error: "Escribe algo o sube una foto o video." });
-    const p = (await q(`INSERT INTO posts (author_id,group_id,body,media_id,adult)
-      VALUES ($1,$2,$3,$4,$5) RETURNING id`, [req.user.id, groupId, body, mediaId, adult])).rows[0];
+    const p = (await q(`INSERT INTO posts (author_id,group_id,body,media_id,adult,creator_id)
+      VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+      [req.user.id, groupId, body, mediaId, adult, creatorOnly ? req.user.id : null])).rows[0];
     res.json({ ok: true, id: p.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -447,10 +483,19 @@ app.get("/api/messages", requireUser, async (req, res) => {
 });
 app.get("/api/messages/:id", requireUser, async (req, res) => {
   const id = Number(req.params.id);
-  const rows = (await q(`SELECT * FROM messages WHERE (sender_id=$1 AND recipient_id=$2)
-    OR (sender_id=$2 AND recipient_id=$1) ORDER BY created_at LIMIT 200`, [req.user.id, id])).rows;
+  const rows = (await q(`SELECT m.*, md.mime AS media_mime,
+      (mu.user_id IS NOT NULL) AS unlocked
+    FROM messages m LEFT JOIN media md ON md.id=m.media_id
+    LEFT JOIN message_unlocks mu ON mu.message_id=m.id AND mu.user_id=$1
+    WHERE (m.sender_id=$1 AND m.recipient_id=$2)
+    OR (m.sender_id=$2 AND m.recipient_id=$1) ORDER BY m.created_at LIMIT 200`, [req.user.id, id])).rows;
   await q("UPDATE messages SET read_at=now() WHERE sender_id=$1 AND recipient_id=$2 AND read_at IS NULL", [id, req.user.id]);
-  res.json({ messages: rows.map(m => ({ id: m.id, mine: m.sender_id === req.user.id, body: m.body, createdAt: m.created_at })) });
+  res.json({ messages: rows.map(m => {
+    const mine = m.sender_id === req.user.id;
+    const locked = !!m.price_mxn && !mine && !m.unlocked && !req.user.is_founder;
+    return { id: m.id, mine, body: m.body, createdAt: m.created_at, price: m.price_mxn,
+      locked, mediaId: locked ? null : m.media_id, mediaMime: m.media_mime };
+  }) });
 });
 app.post("/api/messages/:id", requireUser, async (req, res) => {
   const id = Number(req.params.id), body = clean(req.body.body, 2000);
@@ -498,6 +543,160 @@ app.post("/api/push/subscribe", requireUser, async (req, res) => {
   res.json({ ok: true, vapidPublicKey: VAPID_PUB });
 });
 app.get("/api/push/key", (_req, res) => res.json({ vapidPublicKey: VAPID_PUB }));
+
+// ---------- Creadoras (comisión 15% Salvador / 85% creadora) ----------
+const creatorView = (c, extra = {}) => ({ userId: c.user_id, name: c.name, city: c.city,
+  photoMediaId: c.photo_media_id, code: c.code, price: c.price_mxn, bio: c.bio || c.user_bio || "",
+  verified: c.verification_status === "approved", status: c.verification_status, ...extra });
+async function creatorBalance(creatorId) {
+  const earned = (await q("SELECT COALESCE(SUM(net_mxn),0)::int AS n FROM creator_payments WHERE creator_id=$1", [creatorId])).rows[0].n;
+  const paid = (await q("SELECT COALESCE(SUM(amount_mxn),0)::int AS n FROM creator_payout_requests WHERE creator_id=$1 AND status='paid'", [creatorId])).rows[0].n;
+  const pending = (await q("SELECT COALESCE(SUM(amount_mxn),0)::int AS n FROM creator_payout_requests WHERE creator_id=$1 AND status='pending'", [creatorId])).rows[0].n;
+  return { earned, paid, pending, available: earned - paid - pending };
+}
+async function makeIntent(creator, payerId, kind, amount, messageId = null) {
+  for (let i = 0; i < 10; i++) {
+    const concept = `plaza${creator.code}${creatorCode()}`.toLowerCase();
+    try {
+      const r = await q(`INSERT INTO creator_payment_intents (creator_id,payer_id,kind,message_id,amount_mxn,concept)
+        VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`, [creator.user_id, payerId, kind, messageId, amount, concept]);
+      return r.rows[0];
+    } catch { /* concepto repetido: reintenta */ }
+  }
+  throw new Error("No se pudo generar el concepto de pago.");
+}
+async function confirmCreatorIntent(intent, reference) {
+  if (intent.status === "paid") return false;
+  const { commission, net } = splitMoney(intent.amount_mxn);
+  const inserted = await q(`INSERT INTO creator_payments (creator_id,payer_id,kind,gross_mxn,commission_mxn,net_mxn,reference)
+    VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (reference) DO NOTHING RETURNING id`,
+    [intent.creator_id, intent.payer_id, intent.kind, intent.amount_mxn, commission, net, reference]);
+  if (!inserted.rows.length) return false;
+  await q("UPDATE creator_payment_intents SET status='paid', paid_at=now() WHERE id=$1", [intent.id]);
+  if (intent.kind === "subscription") {
+    await q(`INSERT INTO creator_subscriptions (creator_id,subscriber_id,expires_at)
+      VALUES ($1,$2,now()+interval '30 days')
+      ON CONFLICT (creator_id,subscriber_id) DO UPDATE SET expires_at =
+        (CASE WHEN creator_subscriptions.expires_at>now() THEN creator_subscriptions.expires_at ELSE now() END) + interval '30 days'`,
+      [intent.creator_id, intent.payer_id]);
+    await notify(intent.payer_id, "creator", "Tu suscripción quedó activa por 30 días.");
+  }
+  if (intent.kind === "ppv" && intent.message_id) {
+    await q("INSERT INTO message_unlocks (message_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING",
+      [intent.message_id, intent.payer_id]);
+    await notify(intent.payer_id, "creator", "Tu mensaje pagado quedó desbloqueado.");
+  }
+  await notify(intent.creator_id, "creator", `Nuevo pago de $${intent.amount_mxn}: tu parte es $${net} (85%).`);
+  return true;
+}
+app.get("/api/creators", requireUser, async (req, res) => {
+  const blocked = await blockedIds(req.user.id);
+  const rows = (await q(`SELECT c.*, u.name, u.city, u.bio AS user_bio, u.photo_media_id,
+      (cs.id IS NOT NULL) AS subscribed, cs.expires_at AS sub_until
+    FROM creators c JOIN users u ON u.id=c.user_id
+    LEFT JOIN creator_subscriptions cs ON cs.creator_id=c.user_id AND cs.subscriber_id=$1 AND cs.expires_at>now()
+    WHERE c.verification_status='approved' AND u.suspended=FALSE AND c.user_id NOT IN ${notIn(blocked)}
+    ORDER BY c.created_at DESC LIMIT 100`, [req.user.id])).rows;
+  for (const c of rows)
+    c.subscribers = (await q("SELECT COUNT(*)::int AS n FROM creator_subscriptions WHERE creator_id=$1 AND expires_at>now()", [c.user_id])).rows[0].n;
+  res.json({ creators: rows.map(c => creatorView(c, { subscribed: !!c.subscribed, subUntil: c.sub_until, subscribers: c.subscribers })),
+    commissionPercent: 15, creatorPercent: 85 });
+});
+app.get("/api/creators/me", requireUser, async (req, res) => {
+  const c = (await q(`SELECT c.*, u.name, u.city, u.bio AS user_bio, u.photo_media_id
+    FROM creators c JOIN users u ON u.id=c.user_id WHERE c.user_id=$1`, [req.user.id])).rows[0];
+  if (!c) return res.json({ creator: null });
+  const balance = await creatorBalance(req.user.id);
+  const subscribers = (await q(`SELECT u.id, u.name, cs.expires_at FROM creator_subscriptions cs
+    JOIN users u ON u.id=cs.subscriber_id WHERE cs.creator_id=$1 AND cs.expires_at>now()
+    ORDER BY cs.expires_at DESC`, [req.user.id])).rows;
+  const payments = (await q("SELECT * FROM creator_payments WHERE creator_id=$1 ORDER BY created_at DESC LIMIT 50", [req.user.id])).rows;
+  const payouts = (await q("SELECT * FROM creator_payout_requests WHERE creator_id=$1 ORDER BY created_at DESC LIMIT 20", [req.user.id])).rows;
+  res.json({ creator: creatorView(c, { clabe: c.clabe }), balance, subscribers, payments, payouts });
+});
+app.post("/api/creators/apply", requireUser, async (req, res) => {
+  try {
+    const birth = clean(req.body.birthDate, 10);
+    if (!birth || ageOf(birth) < 18) return res.status(403).json({ error: "Solo mayores de 18 años pueden ser creadoras." });
+    if (!req.body.idDataUrl || !req.body.selfieDataUrl)
+      return res.status(400).json({ error: "Sube foto de tu identificación y una selfie para verificar tu mayoría de edad. Solo las ve el fundador, nunca son públicas." });
+    const price = Math.max(89, Math.min(5000, Number(req.body.price) || 149));
+    const idMedia = await saveMedia(req.user.id, req.body.idDataUrl, false, true);
+    const selfieMedia = await saveMedia(req.user.id, req.body.selfieDataUrl, false, true);
+    let c = (await q("SELECT * FROM creators WHERE user_id=$1", [req.user.id])).rows[0];
+    if (!c) {
+      for (let i = 0; i < 10 && !c; i++) {
+        try { c = (await q(`INSERT INTO creators (user_id,code,price_mxn,bio,clabe,id_media_id,selfie_media_id)
+          VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+          [req.user.id, creatorCode(), price, clean(req.body.bio, 300), clean(req.body.clabe, 18), idMedia, selfieMedia])).rows[0]; }
+        catch { /* código repetido */ }
+      }
+    } else {
+      c = (await q(`UPDATE creators SET price_mxn=$2, bio=$3, clabe=$4, id_media_id=$5, selfie_media_id=$6,
+        verification_status=CASE WHEN verification_status='approved' THEN 'approved' ELSE 'pending' END
+        WHERE user_id=$1 RETURNING *`,
+        [req.user.id, price, clean(req.body.bio, 300), clean(req.body.clabe, 18), idMedia, selfieMedia])).rows[0];
+    }
+    res.json({ ok: true, status: c.verification_status, code: c.code,
+      message: c.verification_status === "approved" ? "Ya estás verificada." :
+        "Verificación recibida. En cuanto el fundador la apruebe podrás publicar para suscriptores." });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post("/api/creators/me", requireUser, async (req, res) => {
+  const price = Math.max(89, Math.min(5000, Number(req.body.price) || 149));
+  const clabe = clean(req.body.clabe, 18);
+  if (clabe && !/^\d{18}$/.test(clabe)) return res.status(400).json({ error: "La CLABE debe tener 18 dígitos." });
+  const c = (await q("UPDATE creators SET price_mxn=$2, bio=$3, clabe=$4 WHERE user_id=$1 RETURNING *",
+    [req.user.id, price, clean(req.body.bio, 300), clabe])).rows[0];
+  if (!c) return res.status(404).json({ error: "Todavía no eres creadora." });
+  res.json({ ok: true, price: c.price_mxn });
+});
+app.post("/api/creators/:id/subscribe", requireUser, async (req, res) => {
+  const creator = (await q(`SELECT c.*, u.name FROM creators c JOIN users u ON u.id=c.user_id
+    WHERE c.user_id=$1 AND c.verification_status='approved' AND u.suspended=FALSE`, [Number(req.params.id)])).rows[0];
+  if (!creator) return res.status(404).json({ error: "Creadora no encontrada o sin verificar." });
+  if (creator.user_id === req.user.id) return res.json({ ok: true, own: true });
+  const intent = await makeIntent(creator, req.user.id, "subscription", creator.price_mxn);
+  res.json({ ok: true, amount: intent.amount_mxn, concept: intent.concept,
+    clabe: process.env.PAYMENT_CLABE || "", creatorName: creator.name,
+    message: `Transfiere $${intent.amount_mxn} a la CLABE con concepto exacto ${intent.concept}. Al detectarse, tu suscripción se activa sola por 30 días.` });
+});
+app.post("/api/creators/me/payout", requireUser, async (req, res) => {
+  const c = (await q("SELECT * FROM creators WHERE user_id=$1", [req.user.id])).rows[0];
+  if (!c) return res.status(404).json({ error: "Todavía no eres creadora." });
+  const clabe = clean(req.body.clabe, 18) || c.clabe;
+  if (!/^\d{18}$/.test(clabe)) return res.status(400).json({ error: "Pon tu CLABE de 18 dígitos para pagarte." });
+  const balance = await creatorBalance(req.user.id);
+  if (balance.available <= 0) return res.status(400).json({ error: "Todavía no tienes saldo por cobrar." });
+  const r = (await q(`INSERT INTO creator_payout_requests (creator_id,amount_mxn,clabe)
+    VALUES ($1,$2,$3) RETURNING *`, [req.user.id, balance.available, clabe])).rows[0];
+  await q("UPDATE creators SET clabe=$2 WHERE user_id=$1", [req.user.id, clabe]);
+  res.json({ ok: true, amount: r.amount_mxn, message: `Pedido tu pago de $${r.amount_mxn} (tu 85%). Salvador te lo deposita a tu CLABE.` });
+});
+// Mensaje pagado (PPV): la creadora manda foto tapada; se destapa pagando.
+app.post("/api/creators/me/ppv", requireUser, async (req, res) => {
+  try {
+    const c = (await q("SELECT * FROM creators WHERE user_id=$1 AND verification_status='approved'", [req.user.id])).rows[0];
+    if (!c) return res.status(403).json({ error: "Verifica tu mayoría de edad como creadora primero." });
+    const recipientId = Number(req.body.recipientId), price = Math.max(20, Math.min(5000, Number(req.body.price) || 99));
+    if (!recipientId || recipientId === req.user.id) return res.status(400).json({ error: "Elige a quién se lo mandas." });
+    if (!req.body.dataUrl) return res.status(400).json({ error: "Sube la foto o video del mensaje pagado." });
+    const mediaId = await saveMedia(req.user.id, req.body.dataUrl, true);
+    const m = (await q(`INSERT INTO messages (sender_id,recipient_id,body,media_id,price_mxn,creator_id)
+      VALUES ($1,$2,$3,$4,$5,$1) RETURNING id`,
+      [req.user.id, recipientId, clean(req.body.body, 500) || "Mensaje pagado 🔞", mediaId, price])).rows[0];
+    await notify(recipientId, "creator", `${req.user.name} te mandó un mensaje pagado de $${price}.`);
+    res.json({ ok: true, id: m.id, price });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post("/api/messages/:id/unlock", requireUser, async (req, res) => {
+  const m = (await q("SELECT * FROM messages WHERE id=$1 AND price_mxn IS NOT NULL", [Number(req.params.id)])).rows[0];
+  if (!m || m.recipient_id !== req.user.id) return res.status(404).json({ error: "Mensaje pagado no encontrado." });
+  const creator = (await q("SELECT c.*, u.name FROM creators c JOIN users u ON u.id=c.user_id WHERE c.user_id=$1", [m.creator_id])).rows[0];
+  const intent = await makeIntent(creator, req.user.id, "ppv", m.price_mxn, m.id);
+  res.json({ ok: true, amount: intent.amount_mxn, concept: intent.concept, clabe: process.env.PAYMENT_CLABE || "",
+    message: `Transfiere $${intent.amount_mxn} con concepto exacto ${intent.concept} y el mensaje se destapa solo.` });
+});
 
 // ---------- Premium $89 (tarjeta $98 / transferencia $89, concepto «plaza») ----------
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
@@ -571,6 +770,16 @@ async function sweepSpei() {
     const raw = JSON.stringify(data).toLowerCase();
     const text = Buffer.from((data.payload?.body?.data || "").replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8").toLowerCase();
     const hay = text || raw;
+    const intents = (await q("SELECT * FROM creator_payment_intents WHERE status='pending' ORDER BY created_at DESC LIMIT 100")).rows;
+    let matchedIntent = false;
+    for (const intent of intents) {
+      if (!hay.includes(intent.concept)) continue;
+      const amt = new RegExp(`\\$?\\s?${intent.amount_mxn}(?:\\.00)?\\b`);
+      if (!amt.test(hay)) continue;
+      if (await confirmCreatorIntent(intent, `spei:${m.id}`)) activated++;
+      matchedIntent = true; break;
+    }
+    if (matchedIntent) continue;
     if (!hay.includes(CONCEPT)) continue;
     const amountMatch = hay.match(/\$?\s?(89)(?:\.00)?\b/);
     if (!amountMatch) continue;
@@ -586,8 +795,9 @@ async function sweep() {
   // Corte inmediato al vencer sin pago: premium_until en el pasado = sin Premium.
   const expired = await q(`UPDATE users SET premium_until=NULL
     WHERE premium_until IS NOT NULL AND premium_until<=now() AND is_founder=FALSE RETURNING id`);
+  const expiredSubs = await q(`DELETE FROM creator_subscriptions WHERE expires_at<=now() RETURNING id`);
   const spei = await sweepSpei().catch(e => ({ note: e.message }));
-  return { expired: expired.rows.length, spei };
+  return { expired: expired.rows.length, expiredCreatorSubs: expiredSubs.rows.length, spei };
 }
 app.get("/api/cron/sweep", async (req, res) => {
   if (CRON_SECRET && req.query.secret !== CRON_SECRET && req.headers["x-cron-secret"] !== CRON_SECRET)
@@ -603,7 +813,18 @@ app.get("/api/admin/overview", requireUser, requireFounder, async (_req, res) =>
   const payments = (await q("SELECT * FROM payments ORDER BY created_at DESC LIMIT 50")).rows;
   const reports = (await q(`SELECT r.*, u.name AS reporter_name, u.email AS reporter_email
     FROM reports r JOIN users u ON u.id=r.reporter_id WHERE r.status='open' ORDER BY r.created_at DESC`)).rows;
-  res.json({ users, premium, payments, reports });
+  const creatorTotals = (await q(`SELECT COALESCE(SUM(gross_mxn),0)::int AS gross,
+    COALESCE(SUM(commission_mxn),0)::int AS commission, COALESCE(SUM(net_mxn),0)::int AS net
+    FROM creator_payments`)).rows[0];
+  const pendingVerifications = (await q(`SELECT c.*, u.name, u.email FROM creators c
+    JOIN users u ON u.id=c.user_id WHERE c.verification_status='pending' ORDER BY c.created_at`)).rows;
+  const creatorBalances = [];
+  for (const c of (await q(`SELECT c.*, u.name FROM creators c JOIN users u ON u.id=c.user_id ORDER BY c.created_at`)).rows)
+    creatorBalances.push({ userId: c.user_id, name: c.name, code: c.code, price: c.price_mxn,
+      status: c.verification_status, clabe: c.clabe, ...(await creatorBalance(c.user_id)) });
+  const payoutRequests = (await q(`SELECT pr.*, u.name FROM creator_payout_requests pr
+    JOIN users u ON u.id=pr.creator_id WHERE pr.status='pending' ORDER BY pr.created_at`)).rows;
+  res.json({ users, premium, payments, reports, creatorTotals, pendingVerifications, creatorBalances, payoutRequests });
 });
 app.post("/api/admin/reports/:id/resolve", requireUser, requireFounder, async (req, res) => {
   const report = (await q("SELECT * FROM reports WHERE id=$1", [Number(req.params.id)])).rows[0];
@@ -634,6 +855,30 @@ app.post("/api/admin/users/:id/suspend", requireUser, requireFounder, async (req
   res.json({ ok: true });
 });
 
+app.post("/api/admin/creators/:id/verify", requireUser, requireFounder, async (req, res) => {
+  const approve = req.body.approve !== false;
+  const c = (await q(`UPDATE creators SET verification_status=$2, verified_at=CASE WHEN $2='approved' THEN now() ELSE NULL END
+    WHERE user_id=$1 RETURNING *`, [Number(req.params.id), approve ? "approved" : "rejected"])).rows[0];
+  if (!c) return res.status(404).json({ error: "Creadora no encontrada." });
+  await notify(c.user_id, "creator", approve
+    ? "Tu verificación quedó aprobada. Ya puedes publicar para tus suscriptores. Tu parte: 85% de cada pago."
+    : "Tu verificación no fue aprobada. Sube de nuevo tu identificación y selfie.");
+  res.json({ ok: true, status: c.verification_status });
+});
+app.post("/api/admin/payouts/:id/paid", requireUser, requireFounder, async (req, res) => {
+  const r = (await q(`UPDATE creator_payout_requests SET status='paid', paid_at=now()
+    WHERE id=$1 AND status='pending' RETURNING *`, [Number(req.params.id)])).rows[0];
+  if (!r) return res.status(404).json({ error: "Pago no encontrado o ya pagado." });
+  await notify(r.creator_id, "creator", `Salvador te pagó $${r.amount_mxn} a tu CLABE.`);
+  res.json({ ok: true, amount: r.amount_mxn });
+});
+app.post("/api/admin/intents/:id/confirm", requireUser, requireFounder, async (req, res) => {
+  const intent = (await q("SELECT * FROM creator_payment_intents WHERE id=$1", [Number(req.params.id)])).rows[0];
+  if (!intent) return res.status(404).json({ error: "Pago no encontrado." });
+  const ok = await confirmCreatorIntent(intent, `manual:${intent.id}:${Date.now()}`);
+  res.json({ ok });
+});
+
 // ---------- Reglas / aviso legal ----------
 app.get("/api/rules", (_req, res) => res.json({ rules: [
   "La Plaza es solo para mayores de 18 años. Al registrarte declaras tu fecha de nacimiento real.",
@@ -641,6 +886,7 @@ app.get("/api/rules", (_req, res) => res.json({ rules: [
   "Prohibido siempre: contenido de menores de edad, contenido sin consentimiento de las personas que aparecen, y cualquier contenido ilegal. Quien lo suba pierde su cuenta de inmediato y el caso se reporta a las autoridades.",
   "Reporta lo que veas ilegal o sin consentimiento con el botón Reportar. Bloquea a quien no quieras ver.",
   "Premium cuesta $89 MXN al mes por transferencia (concepto «plaza») o $98 con tarjeta. Al vencer sin pago, se corta de inmediato.",
+  "Creadoras: verifican su mayoría de edad con identificación y selfie (solo las ve el fundador). Cada suscripción se reparte 85% para la creadora y 15% para La Plaza. Los pagos llegan a La Plaza por transferencia y a cada creadora se le deposita su 85% a su CLABE.",
 ] }));
 
 // ---------- PWA + estáticos ----------

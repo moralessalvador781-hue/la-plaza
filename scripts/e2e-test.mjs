@@ -104,5 +104,74 @@ const founderClaim = await (await client())("/api/founder/claim",
   { method: "POST", body: { code: process.env.FOUNDER_CLAIM_CODE || "test-founder", email: "fundador@test.mx", pin: "1234" } });
 check("fundador reclama acceso total", founderClaim.status === 200 && founderClaim.data.user.founder === true);
 
+// ---------- Creadoras 15/85 ----------
+const founder = await client();
+await founder("/api/founder/login", { method: "POST", body: { pin: "1234" } });
+const sofia = await register("sofia@test.mx", "Sofia");
+const applyMinor = await sofia.c("/api/creators/apply", { method: "POST",
+  body: { birthDate: "2012-01-01", price: 200, idDataUrl: png, selfieDataUrl: png } });
+check("creadora menor rechazada", applyMinor.status === 403);
+const apply = await sofia.c("/api/creators/apply", { method: "POST",
+  body: { birthDate: "1998-03-03", price: 200, bio: "hola", clabe: "012345678901234567",
+    idDataUrl: png, selfieDataUrl: png } });
+check("creadora solicita verificación", apply.status === 200 && apply.data.status === "pending");
+const sofiaId = sofia.r2.data.user.id;
+const earlyPost = await sofia.c("/api/posts", { method: "POST",
+  body: { body: "para suscriptores", creatorOnly: true, dataUrl: png } });
+check("sin verificar no publica para suscriptores", earlyPost.status === 403);
+const verify = await founder(`/api/admin/creators/${sofiaId}/verify`, { method: "POST", body: { approve: true } });
+check("fundador aprueba verificación", verify.status === 200 && verify.data.status === "approved");
+const creatorPost = await sofia.c("/api/posts", { method: "POST",
+  body: { body: "solo suscriptores", creatorOnly: true, dataUrl: png } });
+check("creadora verificada publica para suscriptores", creatorPost.status === 200);
+const fan = await register("fan@test.mx", "Fan");
+let fanFeed = await fan.c("/api/feed");
+const gated = fanFeed.data.posts.find(p => p.id === creatorPost.data.id);
+check("no suscriptor ve tapado", gated?.covered === true && gated.creatorPrice === 200);
+const cprev = await fan.c(`/api/posts/${creatorPost.data.id}/preview`, { method: "POST", body: {} });
+check("previa 1 segundo creadora", cprev.status === 200 && cprev.data.previewSeconds === 1);
+const cprev2 = await fan.c(`/api/posts/${creatorPost.data.id}/preview`, { method: "POST", body: {} });
+check("segunda vez: suscribirse", cprev2.status === 402 && cprev2.data.creatorPrice === 200);
+const sub = await fan.c(`/api/creators/${sofiaId}/subscribe`, { method: "POST", body: {} });
+check("suscripción concepto único plaza+código", sub.status === 200 && sub.data.amount === 200 && /^plaza[a-z0-9]{8}$/.test(sub.data.concept));
+// Confirmación manual del fundador simula el SPEI detectado
+const overview1 = await founder("/api/admin/overview");
+check("panel fundador ve creadora", overview1.data.creatorBalances?.some(c => c.userId === sofiaId));
+// buscar intent vía nuevo subscribe no; confirmar por barrido no disponible: usar endpoint admin con id 1
+const confirm = await founder("/api/admin/intents/1/confirm", { method: "POST", body: {} });
+check("pago confirmado activa suscripción", confirm.status === 200 && confirm.data.ok === true);
+fanFeed = await fan.c("/api/feed");
+check("suscriptor ve todo", fanFeed.data.posts.find(p => p.id === creatorPost.data.id)?.body === "solo suscriptores");
+const mine = await sofia.c("/api/creators/me");
+check("reparto 15/85 exacto ($200 → $170 ella)", mine.data.balance.earned === 170 && mine.data.balance.available === 170);
+check("suscriptor en su panel", mine.data.subscribers.length === 1);
+// PPV
+const ppv = await sofia.c("/api/creators/me/ppv", { method: "POST",
+  body: { recipientId: fan.r2.data.user.id, price: 100, dataUrl: png } });
+check("mensaje pagado enviado", ppv.status === 200);
+const chatFan = await fan.c(`/api/messages/${sofiaId}`);
+const lockedMsg = chatFan.data.messages.find(m => m.id === ppv.data.id);
+check("ppv tapado sin pagar", lockedMsg?.locked === true && lockedMsg.mediaId === null);
+const unlock = await fan.c(`/api/messages/${ppv.data.id}/unlock`, { method: "POST", body: {} });
+check("ppv concepto de pago", unlock.status === 200 && unlock.data.amount === 100);
+await founder("/api/admin/intents/2/confirm", { method: "POST", body: {} });
+const chatFan2 = await fan.c(`/api/messages/${sofiaId}`);
+check("ppv destapado tras pagar", chatFan2.data.messages.find(m => m.id === ppv.data.id)?.locked === false);
+const mine2 = await sofia.c("/api/creators/me");
+check("saldo suma ppv 85% ($170+$85)", mine2.data.balance.available === 255);
+// Pedir pago y fundador marca pagado
+const payout = await sofia.c("/api/creators/me/payout", { method: "POST", body: { clabe: "012345678901234567" } });
+check("pedir mi pago", payout.status === 200 && payout.data.amount === 255);
+const overview2 = await founder("/api/admin/overview");
+check("fundador ve total y su 15% ($300 → $45)", overview2.data.creatorTotals.gross === 300 && overview2.data.creatorTotals.commission === 45);
+const reqId = overview2.data.payoutRequests[0]?.id;
+const paidMark = await founder(`/api/admin/payouts/${reqId}/paid`, { method: "POST", body: {} });
+check("ya le pagué descuenta saldo", paidMark.status === 200);
+const mine3 = await sofia.c("/api/creators/me");
+check("saldo en cero tras pagarle", mine3.data.balance.available === 0 && mine3.data.balance.paid === 255);
+// Corte al vencer: barrido no vence suscripción vigente; verificar expiración vía sweep endpoint ok
+const sweepRes = await fetch(BASE + "/api/cron/sweep").then(r => r.json()).catch(() => ({}));
+check("barrido de vencimientos corre", typeof sweepRes.expiredCreatorSubs === "number");
+
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);

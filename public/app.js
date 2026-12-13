@@ -1,5 +1,5 @@
 const app = document.getElementById("app");
-let me = null, view = "feed", scope = "public", chatWith = null, groupOpen = null;
+let me = null, view = "feed", lastPosts = {}, scope = "public", chatWith = null, groupOpen = null;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts,
@@ -14,7 +14,7 @@ function shell(inner) {
   app.innerHTML = `<div class="top"><div class="logo">La <span>Plaza</span></div>
     <div class="muted">${me ? esc(me.name) + (me.premium ? ' <span class="badge">PREMIUM</span>' : "") : "Solo 18+"}</div></div>
     <div class="wrap">${inner}</div>
-    ${me ? `<nav class="nav">${[["feed","🏠 Muro"],["people","👥 Gente"],["groups","🧑‍🤝‍🧑 Grupos"],["messages","💬 Mensajes"],["alerts","🔔 Avisos"],["profile","👤 Perfil"]]
+    ${me ? `<nav class="nav">${[["feed","🏠 Muro"],["creators","🔞 Creadoras"],["people","👥 Gente"],["groups","🧑‍🤝‍🧑 Grupos"],["messages","💬 Mensajes"],["alerts","🔔 Avisos"],["profile","👤 Perfil"]]
       .map(([v,l]) => `<button class="${view===v?"on":""}" onclick="go('${v}')">${l}</button>`).join("")}</nav>` : ""}`;
 }
 window.go = v => { view = v; chatWith = null; groupOpen = null; render(); };
@@ -22,7 +22,7 @@ window.go = v => { view = v; chatWith = null; groupOpen = null; render(); };
 async function render() {
   try { if (!me) me = (await api("/api/me")).user; } catch { me = null; }
   if (!me) return loginView();
-  ({ feed: feedView, people: peopleView, groups: groupsView, messages: messagesView,
+  ({ feed: feedView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
      alerts: alertsView, profile: profileView }[view] || feedView)();
 }
 
@@ -80,15 +80,19 @@ window.founderClaim = async () => { try { me = (await api("/api/founder/claim", 
   code: document.getElementById("fcode").value, email: document.getElementById("femail").value, pin: document.getElementById("fpin").value } })).user; render(); } catch (e) { alert(e.message); } };
 
 // ---------- Muro ----------
-const payGate = id => `<div class="covered">🔞 Contenido de adultos<br>
+const payGate = (id, p) => p && p.creatorId ? `<div class="covered">🔞 Solo suscriptores<br>
+  <b>Suscríbete por $${p.creatorPrice} al mes para seguir viendo</b><br>
+  <button class="small" onclick="subscribeCreator(${p.creatorId},${id})">Suscribirme $${p.creatorPrice}</button>
+  <div id="paybox-${id}"></div></div>`
+ : `<div class="covered">🔞 Contenido de adultos<br>
   <b>Paga Premium $89 para seguir viendo</b><br>
   <button class="small" onclick="payBox(${id})">Pagar Premium $89</button>
   <div id="paybox-${id}"></div></div>`;
-function postCard(p) {
-  const media = p.covered ? (p.previewUsed ? payGate(p.id)
+function postCard(p) { lastPosts[p.id] = p;
+  const media = p.covered ? (p.previewUsed ? payGate(p.id, p)
       : `<div class="covered">🔞 Contenido de adultos<br>
          <button class="small" onclick="previewPost(${p.id})">Vista previa de 1 segundo</button>
-         <div class="muted">Una sola vez. Después, Premium $89.</div></div>`)
+         <div class="muted">Una sola vez. Después, ${p.creatorId ? "suscripción a la creadora" : "Premium $89"}.</div></div>`)
     : p.mediaId ? (String(p.mediaMime).startsWith("video")
         ? `<video class="post-media" src="/media/${p.mediaId}" controls playsinline></video>`
         : `<img class="post-media" src="/media/${p.mediaId}" alt="">`) : "";
@@ -116,6 +120,7 @@ async function feedView() {
     <div class="card"><textarea id="postBody" rows="3" placeholder="¿Qué quieres compartir, ${esc(me.name)}?"></textarea>
       <input id="postFile" type="file" accept="image/*,video/*">
       <label class="check"><input type="checkbox" id="postAdult"><span>🔞 Es contenido de adultos (va tapado: gratis ven 1 segundo una vez, Premium sin límite)</span></label>
+      <label class="check"><input type="checkbox" id="postCreator"><span>💎 Solo para mis suscriptores (creadoras verificadas: tú recibes 85%)</span></label>
       <div class="row"><button class="grow" onclick="publish()">Publicar</button>
       <button class="ghost" onclick="publishStory()">Historia 24 h</button></div></div>
     <div class="row"><button class="${scope === "public" ? "" : "ghost"} small" onclick="scope='public';render()">Muro público</button>
@@ -125,7 +130,7 @@ async function feedView() {
 window.publish = async () => {
   try { const file = document.getElementById("postFile").files[0];
     await api("/api/posts", { method: "POST", body: { body: document.getElementById("postBody").value,
-      adult: document.getElementById("postAdult").checked, groupId: groupOpen,
+      adult: document.getElementById("postAdult").checked, creatorOnly: document.getElementById("postCreator").checked, groupId: groupOpen,
       dataUrl: file ? await fileToDataUrl(file) : null } }); render();
   } catch (e) { alert(e.message); }
 };
@@ -156,8 +161,8 @@ window.previewPost = async id => {
       ? `<video class="post-media" src="/media/${d.mediaId}" autoplay muted playsinline></video>`
       : `<img class="post-media" src="/media/${d.mediaId}" alt="">`) : "";
     box.innerHTML = `${d.body ? `<p>${esc(d.body)}</p>` : ""}${media}`;
-    if (!d.unlimited) setTimeout(() => { box.innerHTML = payGate(id); }, 1000);
-  } catch (e) { box.innerHTML = payGate(id); }
+    if (!d.unlimited) setTimeout(() => { box.innerHTML = payGate(id, lastPosts[id]); }, 1000);
+  } catch (e) { box.innerHTML = payGate(id, lastPosts[id]); }
 };
 window.payBox = async id => {
   const box = document.getElementById("paybox-" + id);
@@ -222,7 +227,12 @@ window.openChat = (id, name) => { chatWith = { id, name }; view = "messages"; re
 async function chatView() {
   const d = await api(`/api/messages/${chatWith.id}`);
   shell(`<h2>${esc(chatWith.name)}</h2>` + d.messages.map(m =>
-    `<div class="msg ${m.mine ? "mine" : ""}">${esc(m.body)}</div>`).join("") +
+    `<div class="msg ${m.mine ? "mine" : ""}">${esc(m.body)}
+     ${m.locked ? `<div class="covered">🔞 Mensaje pagado<br><b>$${m.price} para destaparlo</b><br>
+       <button class="small" onclick="unlockMsg(${m.id})">Pagar $${m.price}</button><div id="unlock-${m.id}"></div></div>`
+       : m.mediaId ? (String(m.mediaMime).startsWith("video")
+         ? `<video class="post-media" src="/media/${m.mediaId}" controls playsinline></video>`
+         : `<img class="post-media" src="/media/${m.mediaId}" alt="">`) : ""}</div>`).join("") +
     `<div class="row"><input id="msgBody" placeholder="Escribe un mensaje">
      <button onclick="sendMsg()">Enviar</button></div>`);
 }
@@ -292,9 +302,113 @@ async function loadAdmin() {
       <button class="ghost small" onclick="resolveReport(${r.id},'hide')">Ocultar contenido</button>
       <button class="small" onclick="resolveReport(${r.id},'suspend')">Suspender cuenta</button></div></div>`).join("")
       || '<p class="muted">Sin reportes.</p>') +
+    `<h3>Creadoras: cobrado $${d.creatorTotals?.gross||0} · tu 15% $${d.creatorTotals?.commission||0} · para ellas $${d.creatorTotals?.net||0}</h3>
+     <h4>Verificaciones pendientes (${(d.pendingVerifications||[]).length})</h4>` +
+    ((d.pendingVerifications||[]).map(c => `<div class="card"><b>${esc(c.name)}</b> ${esc(c.email)} · $${c.price_mxn}/mes
+      <div class="row"><img class="post-media" src="/media/${c.id_media_id}" alt="identificación">
+      <img class="post-media" src="/media/${c.selfie_media_id}" alt="selfie"></div>
+      <div class="actions"><button class="small" onclick="verifyCreator(${c.user_id},true)">Aprobar ✓</button>
+      <button class="ghost small" onclick="verifyCreator(${c.user_id},false)">Rechazar</button></div></div>`).join("")
+      || '<p class="muted">Sin verificaciones pendientes.</p>') +
+    `<h4>Pagos a creadoras por hacer (${(d.payoutRequests||[]).length})</h4>` +
+    ((d.payoutRequests||[]).map(r => `<div class="card"><b>${esc(r.name)}</b>: págale <b>$${r.amount_mxn}</b> a su CLABE ${esc(r.clabe)}
+      <div class="actions"><button class="small" onclick="markPayoutPaid(${r.id})">Ya le pagué</button></div></div>`).join("")
+      || '<p class="muted">Nada por pagar.</p>') +
+    `<h4>Saldos por creadora</h4>` + (d.creatorBalances||[]).map(c =>
+      `<p class="muted">${esc(c.name)} (${esc(c.status)}): ganado $${c.earned} · pagado $${c.paid} · por cobrar $${c.available}</p>`).join("") +
     `<h3>Pagos recientes</h3>` + d.payments.map(p =>
       `<p class="muted">$${p.amount_mxn} · ${esc(p.method)} · ${esc(p.email)} · ${new Date(p.created_at).toLocaleString("es-MX")}</p>`).join("");
 }
 window.resolveReport = async (id, action) => { await api(`/api/admin/reports/${id}/resolve`, { method: "POST", body: { action } }); render(); };
 
 render();
+
+// ---------- Creadoras (85% para ella, 15% La Plaza) ----------
+async function creatorsView() {
+  const [d, mine] = await Promise.all([api("/api/creators"), api("/api/creators/me").catch(() => ({ creator: null }))]);
+  shell(`<h2>🔞 Creadoras</h2>
+    <p class="muted">Suscríbete a tu creadora favorita. Ella recibe el <b>85%</b> de cada pago; La Plaza se queda 15% (OnlyFans cobra 20%). Vista previa de 1 segundo gratis, una sola vez.</p>
+    ${d.creators.map(c => `<div class="card row">${avatar(c.name, c.photoMediaId)}
+      <div class="grow"><b>${esc(c.name)}</b> <span class="badge">CREADORA ✓</span>
+      <div class="muted">${esc(c.city)} · ${c.subscribers} suscriptores</div><div>${esc(c.bio)}</div></div>
+      ${c.userId === me.id ? '<span class="muted">Eres tú</span>'
+        : c.subscribed ? '<span class="badge">SUSCRITO</span>'
+        : `<button class="small" onclick="subscribeCreator(${c.userId},'c${c.userId}')">Suscribirme $${c.price}/mes</button>`}
+      <div id="paybox-c${c.userId}"></div></div>`).join("")
+      || '<div class="card muted">Todavía no hay creadoras verificadas. Sé la primera.</div>'}
+    <div id="creatorPanel">${mine.creator ? creatorPanelHtml(mine) : creatorApplyHtml()}</div>`);
+}
+function creatorApplyHtml() {
+  return `<div class="card"><h2>💎 Quiero ser creadora</h2>
+    <p class="muted">Gana con tus suscriptores: recibes el <b>85%</b> de cada pago, directo a tu CLABE. Solo mayores de 18: verifica tu edad con identificación y selfie (solo las ve el fundador, nunca son públicas).</p>
+    <label class="muted">Fecha de nacimiento</label><input id="crBirth" type="date">
+    <input id="crPrice" type="number" min="89" value="149" placeholder="Precio mensual (mínimo $89)">
+    <input id="crBio" placeholder="Tu bio de creadora">
+    <input id="crClabe" inputmode="numeric" maxlength="18" placeholder="Tu CLABE (18 dígitos) para pagarte">
+    <label class="muted">Foto de tu identificación</label><input id="crId" type="file" accept="image/*">
+    <label class="muted">Selfie</label><input id="crSelfie" type="file" accept="image/*">
+    <button style="width:100%" onclick="applyCreator()">Verificarme y ser creadora</button></div>`;
+}
+function creatorPanelHtml(mine) {
+  const c = mine.creator, b = mine.balance;
+  return `<div class="card"><h2>💎 Mi panel de creadora</h2>
+    <p>Estado: <b>${c.verified ? "Verificada ✓ ya puedes publicar para suscriptores" : "En revisión: el fundador está verificando tu edad"}</b></p>
+    <p>Suscriptores activos: <b>${mine.subscribers.length}</b> · Ganado (tu 85%): <b>$${b.earned}</b> ·
+    Pagado: $${b.paid} · En espera: $${b.pending} · <b>Saldo por cobrar: $${b.available}</b></p>
+    <input id="crPrice2" type="number" min="89" value="${c.price}" placeholder="Precio mensual">
+    <input id="crBio2" value="${esc(c.bio)}" placeholder="Bio">
+    <input id="crClabe2" inputmode="numeric" maxlength="18" value="${esc(c.clabe || "")}" placeholder="Tu CLABE (18 dígitos)">
+    <div class="row"><button class="grow" onclick="saveCreator()">Guardar</button>
+    <button class="grow" onclick="requestPayout()">Pedir mi pago $${b.available}</button></div>
+    <p class="muted">Publica desde el Muro marcando «Solo para mis suscriptores».</p>
+    <h3>Mensaje pagado 🔞</h3>
+    <input id="ppvTo" type="number" placeholder="ID del suscriptor">
+    <input id="ppvPrice" type="number" min="20" value="99" placeholder="Precio">
+    <input id="ppvFile" type="file" accept="image/*,video/*">
+    <button class="ghost" onclick="sendPpv()">Mandar mensaje pagado</button>
+    <h3>Pagos recientes</h3>
+    ${mine.payments.map(p => `<p class="muted">$${p.gross_mxn} · tu parte $${p.net_mxn} · ${esc(p.kind)} · ${new Date(p.created_at).toLocaleString("es-MX")}</p>`).join("") || '<p class="muted">Sin pagos todavía.</p>'}
+    </div>`;
+}
+window.applyCreator = async () => {
+  try { const idF = document.getElementById("crId").files[0], seF = document.getElementById("crSelfie").files[0];
+    const d = await api("/api/creators/apply", { method: "POST", body: {
+      birthDate: document.getElementById("crBirth").value, price: Number(document.getElementById("crPrice").value),
+      bio: document.getElementById("crBio").value, clabe: document.getElementById("crClabe").value,
+      idDataUrl: idF ? await fileToDataUrl(idF) : null, selfieDataUrl: seF ? await fileToDataUrl(seF) : null } });
+    alert(d.message); render();
+  } catch (e) { alert(e.message); }
+};
+window.saveCreator = async () => { try { await api("/api/creators/me", { method: "POST", body: {
+  price: Number(document.getElementById("crPrice2").value), bio: document.getElementById("crBio2").value,
+  clabe: document.getElementById("crClabe2").value } }); alert("Guardado."); render(); } catch (e) { alert(e.message); } };
+window.requestPayout = async () => { try { const d = await api("/api/creators/me/payout", { method: "POST",
+  body: { clabe: document.getElementById("crClabe2").value } }); alert(d.message); render(); } catch (e) { alert(e.message); } };
+window.sendPpv = async () => { try { const f = document.getElementById("ppvFile").files[0];
+  await api("/api/creators/me/ppv", { method: "POST", body: { recipientId: Number(document.getElementById("ppvTo").value),
+    price: Number(document.getElementById("ppvPrice").value), dataUrl: f ? await fileToDataUrl(f) : null } });
+  alert("Mensaje pagado enviado."); } catch (e) { alert(e.message); } };
+window.subscribeCreator = async (creatorId, boxId) => {
+  try { const d = await api(`/api/creators/${creatorId}/subscribe`, { method: "POST", body: {} });
+    if (d.own) return alert("Eres tú.");
+    const box = document.getElementById("paybox-" + boxId);
+    if (box) box.innerHTML = `<p>Transfiere <b>$${d.amount}</b> a la CLABE <b>${esc(d.clabe)}</b>,
+      concepto exacto <b>${esc(d.concept)}</b>.</p>
+      <button class="ghost small" onclick="navigator.clipboard.writeText('${esc(d.clabe)}');alert('CLABE copiada')">Copiar CLABE</button>
+      <button class="ghost small" onclick="navigator.clipboard.writeText('${esc(d.concept)}');alert('Concepto copiado')">Copiar concepto</button>
+      <p class="muted">${esc(d.message)}</p>`;
+    else alert(d.message);
+  } catch (e) { alert(e.message); }
+};
+window.unlockMsg = async id => {
+  try { const d = await api(`/api/messages/${id}/unlock`, { method: "POST", body: {} });
+    document.getElementById("unlock-" + id).innerHTML =
+      `<p>Transfiere <b>$${d.amount}</b> a la CLABE <b>${esc(d.clabe)}</b>, concepto exacto <b>${esc(d.concept)}</b>.</p>
+       <button class="ghost small" onclick="navigator.clipboard.writeText('${esc(d.clabe)}');alert('CLABE copiada')">Copiar CLABE</button>
+       <button class="ghost small" onclick="navigator.clipboard.writeText('${esc(d.concept)}');alert('Concepto copiado')">Copiar concepto</button>
+       <p class="muted">${esc(d.message)}</p>`;
+  } catch (e) { alert(e.message); }
+};
+
+window.verifyCreator = async (id, approve) => { await api(`/api/admin/creators/${id}/verify`, { method: "POST", body: { approve } }); render(); };
+window.markPayoutPaid = async id => { if (confirm("¿Ya le depositaste a su CLABE?")) { await api(`/api/admin/payouts/${id}/paid`, { method: "POST", body: {} }); render(); } };

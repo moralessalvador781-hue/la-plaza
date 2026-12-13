@@ -77,3 +77,41 @@ CREATE TABLE IF NOT EXISTS adult_previews (
   post_id INT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
   previewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, post_id));
+-- Creadoras (tipo OnlyFans): comisión 15% Salvador / 85% creadora.
+ALTER TABLE media ADD COLUMN IF NOT EXISTS private BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE posts ADD COLUMN IF NOT EXISTS creator_id INT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id INT REFERENCES media(id);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS price_mxn INT;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS creator_id INT REFERENCES users(id) ON DELETE CASCADE;
+CREATE TABLE IF NOT EXISTS creators (
+  user_id INT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  code TEXT UNIQUE NOT NULL, price_mxn INT NOT NULL DEFAULT 149,
+  bio TEXT NOT NULL DEFAULT '', clabe TEXT NOT NULL DEFAULT '',
+  verification_status TEXT NOT NULL DEFAULT 'pending',
+  id_media_id INT REFERENCES media(id), selfie_media_id INT REFERENCES media(id),
+  verified_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS creator_subscriptions (
+  id SERIAL PRIMARY KEY, creator_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  subscriber_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (creator_id, subscriber_id));
+CREATE TABLE IF NOT EXISTS creator_payment_intents (
+  id SERIAL PRIMARY KEY, creator_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  payer_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, message_id INT REFERENCES messages(id) ON DELETE CASCADE,
+  amount_mxn INT NOT NULL, concept TEXT UNIQUE NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  paid_at TIMESTAMPTZ);
+CREATE TABLE IF NOT EXISTS creator_payments (
+  id SERIAL PRIMARY KEY, creator_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  payer_id INT REFERENCES users(id) ON DELETE SET NULL, kind TEXT NOT NULL,
+  gross_mxn INT NOT NULL, commission_mxn INT NOT NULL, net_mxn INT NOT NULL,
+  reference TEXT UNIQUE NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS creator_payout_requests (
+  id SERIAL PRIMARY KEY, creator_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  amount_mxn INT NOT NULL, clabe TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), paid_at TIMESTAMPTZ);
+CREATE TABLE IF NOT EXISTS message_unlocks (
+  message_id INT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (message_id, user_id));
