@@ -17,9 +17,13 @@ en la app y push web, PWA instalable, español, teléfono primero.
 - Nada de «sin censura al 100%».
 
 ## Dinero
-- Gratis para usar. **Premium $89 MXN/mes**: transferencia $89 con concepto
-  exacto **«plaza»** (CLABE visible, detección SPEI por Gmail), tarjeta **$98**
-  (comisión incluida, neto $89) por Stripe Checkout + webhook.
+- **2 días gratis de Premium al registrarse** (solo 18+, una sola vez por
+  cuenta/correo, sin tarjeta); al terminar se corta solo.
+- Después **Premium $69 MXN/mes los primeros 3 meses pagados y $89 en
+  adelante**: transferencia con concepto exacto **«plaza»** (CLABE visible,
+  detección SPEI por Gmail acepta $69 o $89 según el mes del usuario),
+  tarjeta **$76 promo / $98 normal** (comisión incluida, neto $69/$89)
+  por Stripe Checkout + webhook.
 - Todo automático, sin aprobación: al detectarse el pago se activa solo;
   **al vencer sin pago se corta de inmediato** (barrido cada minuto y
   `/api/cron/sweep` para UptimeRobot).
@@ -72,6 +76,21 @@ Ver `.env.example` (solo nombres). Nunca subir valores al repo ni al chat.
   estados y ciudades de México primero, precios en pesos). GPS con permiso
   redondeado ~1 km, distancia «a X km», gente cercana primero; sin permiso,
   ciudad a mano. Gratis 15 swipes/día y 1 Super Like, likes tapados sin
-  identidad; Premium $89 desbloquea todo (likes, Boost, pasaporte por
+  identidad; Premium desbloquea todo (likes, Boost, pasaporte por
   ciudad/país, incógnito, retroceder, sin límite). Match y chat entre
   match, foto de adultos con previa de 1 segundo una vez y luego Premium.
+
+## Swingers 🔥
+- Sección dentro de La Plaza: perfiles **pareja, chica unicornio, chico y
+  cornudo** (con su pareja), foto, edad, ciudad/GPS redondeado ~1 km,
+  distancia, qué buscan (etiquetas: intercambio, trío, ver, etc.), límites
+  y reglas escritos. México al frente, abierta al mundo.
+- Deslizar/me gusta, match mutuo antes de chatear, chat entre match sin
+  censura entre adultos (gratis texto; Premium chat completo con fotos),
+  foto de adultos con previa de 1 segundo una vez y luego Premium.
+- Gratis: ver perfiles, filtro por tipo y 15 me gusta/día. Premium: likes
+  con identidad, filtros completos (distancia, qué buscan, país/ciudad),
+  Boost y sin límite. Fundador todo gratis.
+- Consentimiento al frente (aceptación obligatoria al crear perfil, también
+  la pareja debe ser 18+): reportar/bloquear/suspender. Nada de servicios
+  sexuales pagados ni anuncios de prostitución: es conocer gente.

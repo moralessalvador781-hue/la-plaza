@@ -46,15 +46,15 @@ function shell(inner) {
   app.innerHTML = `<div class="top"><div class="logo">La <span>Plaza</span></div>
     <div class="muted">${me ? esc(me.name) + (me.premium ? ' <span class="badge">PREMIUM</span>' : "") : "Solo 18+"}</div></div>
     <div class="wrap">${inner}</div>
-    ${me ? `<nav class="nav">${[["feed","🏠 Muro"],["dating","💘 Citas"],["creators","🔞 Creadoras"],["people","👥 Gente"],["groups","🧑‍🤝‍🧑 Grupos"],["messages","💬 Mensajes"],["alerts","🔔 Avisos"],["profile","👤 Perfil"]]
+    ${me ? `<nav class="nav">${[["feed","🏠 Muro"],["dating","💘 Citas"],["swing","🔥 Swingers"],["creators","🔞 Creadoras"],["people","👥 Gente"],["groups","🧑‍🤝‍🧑 Grupos"],["messages","💬 Mensajes"],["alerts","🔔 Avisos"],["profile","👤 Perfil"]]
       .map(([v,l]) => `<button class="${view===v?"on":""}" onclick="go('${v}')">${l}</button>`).join("")}</nav>` : ""}`;
 }
-window.go = v => { view = v; chatWith = null; groupOpen = null; datingChat = null; render(); };
+window.go = v => { view = v; chatWith = null; groupOpen = null; datingChat = null; swingChat = null; render(); };
 
 async function render() {
   try { if (!me) me = (await api("/api/me")).user; } catch { me = null; }
   if (!me) return loginView();
-  ({ feed: feedView, dating: datingView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
+  ({ feed: feedView, dating: datingView, swing: swingView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
      alerts: alertsView, profile: profileView }[view] || feedView)();
 }
 
@@ -62,6 +62,7 @@ async function render() {
 function loginView(msg = "") {
   shell(`<h1>La Plaza</h1><p>La red social de los adultos. Publica, haz amigos, únete a grupos y chatea.
     Sin la censura de las demás: el contenido de adultos va marcado y tapado; lo ves 1 segundo gratis y con Premium sin límite.</p>
+    <p><b>🎁 2 días gratis de Premium al registrarte</b>, sin tarjeta. Después, $69 al mes los primeros 3 meses y $89 en adelante.</p>
     <p class="muted">Solo mayores de 18 años · <a href="#" onclick="rulesView();return false">Reglas</a></p>
     ${msg ? `<div class="error">${esc(msg)}</div>` : ""}
     <div class="card"><h2>Entrar o registrarte</h2>
@@ -75,7 +76,7 @@ function loginView(msg = "") {
       <input id="birth" type="date">
       <label class="check"><input type="checkbox" id="rules"><span>Soy mayor de 18 años y acepto las reglas:
       prohibido contenido de menores, sin consentimiento o ilegal. Quien lo suba pierde su cuenta y se reporta.</span></label>
-      <button style="width:100%" onclick="verify()">Entrar</button>
+      <button style="width:100%" onclick="verify()">Entrar — 2 días gratis</button>
     </div></div>
     <p class="center muted"><a href="#" onclick="founderView();return false">Soy el fundador</a></p>`);
 }
@@ -117,14 +118,14 @@ const payGate = (id, p) => p && p.creatorId ? `<div class="covered">🔞 Solo su
   <button class="small" onclick="subscribeCreator(${p.creatorId},${id})">Suscribirme $${p.creatorPrice}</button>
   <div id="paybox-${id}"></div></div>`
  : `<div class="covered">🔞 Contenido de adultos<br>
-  <b>Paga Premium $89 para seguir viendo</b><br>
-  <button class="small" onclick="payBox(${id})">Pagar Premium $89</button>
+  <b>Paga Premium $69 los primeros 3 meses, después $89 para seguir viendo</b><br>
+  <button class="small" onclick="payBox(${id})">Pagar Premium</button>
   <div id="paybox-${id}"></div></div>`;
 function postCard(p) { lastPosts[p.id] = p;
   const media = p.covered ? (p.previewUsed ? payGate(p.id, p)
       : `<div class="covered">🔞 Contenido de adultos<br>
          <button class="small" onclick="previewPost(${p.id})">Vista previa de 1 segundo</button>
-         <div class="muted">Una sola vez. Después, ${p.creatorId ? "suscripción a la creadora" : "Premium $89"}.</div></div>`)
+         <div class="muted">Una sola vez. Después, ${p.creatorId ? "suscripción a la creadora" : "Premium $69 los primeros 3 meses, después $89"}.</div></div>`)
     : p.mediaId ? (String(p.mediaMime).startsWith("video")
         ? `<video class="post-media" src="/media/${p.mediaId}" controls playsinline></video>`
         : `<img class="post-media" src="/media/${p.mediaId}" alt="">`) : "";
@@ -199,10 +200,10 @@ window.previewPost = async id => {
 window.payBox = async id => {
   const box = document.getElementById("paybox-" + id);
   const prem = await api("/api/premium").catch(() => ({}));
-  box.innerHTML = `${prem.clabe ? `<p>Transferencia: <b>$89</b> a la CLABE <b>${esc(prem.clabe)}</b>,
+  box.innerHTML = `${prem.clabe ? `<p>Transferencia: <b>$${prem.price || 69}</b> a la CLABE <b>${esc(prem.clabe)}</b>,
       concepto solo <b>plaza</b>.</p>
       <button class="ghost small" onclick="navigator.clipboard.writeText('${esc(prem.clabe)}');alert('CLABE copiada')">Copiar CLABE</button>` : ""}
-    ${prem.cardAvailable ? `<button class="small" onclick="payCard()">Pagar con tarjeta $98</button>` : ""}
+    ${prem.cardAvailable ? `<button class="small" onclick="payCard()">Pagar con tarjeta $${prem.priceCard || 76}</button>` : ""}
     ${prem.stripeLink ? `<p><a href="${esc(prem.stripeLink)}">Pagar con tarjeta</a></p>` : ""}
     <p class="muted">Al detectarse tu pago se activa solo y ves todo sin límite.</p>`;
 };
@@ -300,11 +301,11 @@ async function profileView() {
     <textarea id="pBio" placeholder="Tu bio">${esc(me.bio)}</textarea>
     <label class="muted">Foto de perfil</label><input id="pPhoto" type="file" accept="image/*">
     <button onclick="saveProfile()">Guardar</button></div>
-    <div class="card"><h2>Premium $89 al mes</h2>
-    <p class="muted">Contenido de adultos sin límite, insignia, historias destacadas y sin anuncios. ${me.premium ? "Ya lo tienes activo." : ""}</p>
-    ${prem.clabe ? `<p>Transferencia: <b>$89</b> a la CLABE <b>${esc(prem.clabe)}</b>, concepto solo <b>plaza</b>.</p>
+    <div class="card"><h2>Premium: $69 al mes los primeros 3 meses, después $89</h2>
+    <p class="muted">Contenido de adultos sin límite, insignia, historias destacadas y sin anuncios. ${prem.trial ? "Estás en tus 2 días gratis." : me.premium ? "Ya lo tienes activo." : ""}</p>
+    ${prem.clabe ? `<p>Transferencia: <b>$${prem.price || 69}</b> a la CLABE <b>${esc(prem.clabe)}</b>, concepto solo <b>plaza</b>.</p>
       <button class="ghost" onclick="navigator.clipboard.writeText('${esc(prem.clabe)}');alert('CLABE copiada')">Copiar CLABE</button>` : ""}
-    ${prem.cardAvailable ? `<button onclick="payCard()">Pagar con tarjeta $98</button>` : ""}
+    ${prem.cardAvailable ? `<button onclick="payCard()">Pagar con tarjeta $${prem.priceCard || 76}</button>` : ""}
     ${prem.stripeLink ? `<p><a href="${esc(prem.stripeLink)}">Pagar con tarjeta</a></p>` : ""}
     <p class="muted">Al detectarse tu pago se activa solo. Al vencer sin pago, se corta de inmediato.</p></div>
     ${me.founder ? `<div class="card"><h2>Panel del fundador</h2><div id="admin">Cargando…</div></div>` : ""}
@@ -458,7 +459,7 @@ async function datingView() {
   shell(`<h2>💘 Citas</h2>
     <p class="muted">Gente cercana primero, con tu GPS. México al frente y abierto para todo el mundo. Solo 18+.
     ${disc.premium ? "Premium: sin límite, ves quién te dio like, Boost, pasaporte e incógnito."
-      : `Gratis: te quedan ${disc.swipesLeft} perfiles hoy y 1 Super Like. Premium $89 desbloquea todo.`}</p>
+      : `Gratis: te quedan ${disc.swipesLeft} perfiles hoy y 1 Super Like. Premium $69 los primeros 3 meses, después $89 desbloquea todo.`}</p>
     <div class="row"><button class="ghost small" onclick="datingProfileForm(${JSON.stringify(meD.raw).replace(/"/g,"&quot;")})">Mi perfil de citas</button>
     <button class="ghost small" onclick="useGps()">📍 Usar mi GPS</button>
     <button class="ghost small" onclick="datingBoost()">🚀 Boost</button>
@@ -469,7 +470,7 @@ async function datingView() {
          <div class="muted">${esc(l.city)}, ${esc(l.country)}${l.super ? " · ⭐ Super Like" : ""}</div></div>
          <button class="small" onclick="datingSwipe(${l.userId},'like')">❤️ Match</button></div>`).join("")
       || '<p class="muted">Todavía nadie. Desliza y haz match.</p>'}
-    ${likes.premium ? "" : '<button class="small" onclick="go(\'profile\')">Premium $89: ver quién</button>'}</div>
+    ${likes.premium ? "" : '<button class="small" onclick="go(\'profile\')">Premium $69 los primeros 3 meses, después $89: ver quién</button>'}</div>
     <div class="card"><h3>Pasaporte e incógnito ${disc.premium ? "" : "(Premium)"}</h3>
       <select id="passCountry">${COUNTRIES.map(c => `<option>${c}</option>`).join("")}</select>
       <input id="passCity" placeholder="Ciudad (ej. Cancún, Playa del Carmen, Tulum, CDMX)">
@@ -485,11 +486,11 @@ async function datingView() {
 }
 function datingCard(p) {
   const photo = p.covered
-    ? (p.previewUsed ? `<div class="covered">🔞 Foto de adultos<br><b>Premium $89 para seguir viendo</b><br>
-        <button class="small" onclick="go('profile')">Pagar Premium $89</button></div>`
+    ? (p.previewUsed ? `<div class="covered">🔞 Foto de adultos<br><b>Premium $69 los primeros 3 meses, después $89 para seguir viendo</b><br>
+        <button class="small" onclick="go('profile')">Pagar Premium</button></div>`
       : `<div class="covered">🔞 Foto de adultos<br>
         <button class="small" data-media="${p.previewMediaId}" onclick="datingPreview(this,${p.userId})">Vista previa de 1 segundo</button>
-        <div class="muted">Una sola vez. Después, Premium $89.</div></div>`)
+        <div class="muted">Una sola vez. Después, Premium $69 los primeros 3 meses, después $89.</div></div>`)
     : p.photoMediaId ? `<img class="post-media" src="/media/${p.photoMediaId}" alt="">` : "";
   return `<article class="card">${photo}
     <h3>${esc(p.name)}, ${p.age} ${p.boosted ? "🚀" : ""}</h3>
@@ -575,7 +576,7 @@ async function datingChatView() {
     <button class="ghost small" onclick="datingChat=null;render()">← Volver a Citas</button>` +
     d.messages.map(m => `<div class="msg ${m.mine ? "mine" : ""}">${esc(m.body)}
       ${m.covered ? (m.previewUsed
-        ? `<div class="covered">🔞 Contenido de adultos<br><b>Premium $89 para seguir viendo</b></div>`
+        ? `<div class="covered">🔞 Contenido de adultos<br><b>Premium $69 los primeros 3 meses, después $89 para seguir viendo</b></div>`
         : `<div class="covered">🔞 Contenido de adultos<br>
            <button class="small" data-media="${m.previewMediaId}" onclick="datingMsgPreview(this)">Vista previa de 1 segundo</button></div>`)
         : m.mediaId ? (String(m.mediaMime).startsWith("video")
@@ -596,3 +597,151 @@ window.sendDatingMsg = async () => { try { const f = document.getElementById("dM
   await api(`/api/dating/chat/${datingChat.id}`, { method: "POST", body: {
     body: document.getElementById("dMsg").value, adult: document.getElementById("dMsgAdult").checked,
     dataUrl: f ? await fileToDataUrl(f) : null } }); render(); } catch (e) { alert(e.message); } };
+
+// ---------- Swingers: parejas, unicornios, chicos y cornudos ----------
+const SWING_TYPES = [["pareja","👫 Pareja"],["unicornio","🦄 Chica unicornio"],["chico","🧔 Chico"],["cornudo","🐂 Cornudo"]];
+const SWING_SEEKING = ["Intercambio completo","Intercambio suave","Trío MHM","Trío HMH","Ver / que nos vean","Mismo cuarto","Cuarto separado","Amistad primero","Fiestas / clubs","Solo platicar"];
+let swingChat = null, swingTypeFilter = "todos";
+async function swingView() {
+  if (swingChat) return swingChatView();
+  const meS = await api("/api/swing/me");
+  if (!meS.profile) return swingProfileForm(null);
+  const [disc, likes, matches] = await Promise.all([
+    api(`/api/swing/discover?type=${swingTypeFilter}`), api("/api/swing/likes"), api("/api/swing/matches")]);
+  shell(`<h2>🔥 Swingers</h2>
+    <p class="muted">Parejas, chicas unicornio, chicos y cornudos conociéndose entre adultos, sin vergüenza y con respeto.
+    Regla de oro: <b>todo con consentimiento de todas las partes</b>; un «no» es no. Es conocer gente, no contratar: nada de servicios pagados.
+    Solo 18+. Gente cercana primero con tu GPS; México al frente, abierto al mundo.
+    ${disc.premium ? "Premium: chat completo con fotos, ves quién te dio like, filtros completos y Boost."
+      : `Gratis: te quedan ${disc.likesLeft} me gusta hoy. Premium $69 los primeros 3 meses, después $89: sin límite, chat completo, quién te dio like, filtros y Boost.`}</p>
+    <div class="row"><button class="ghost small" onclick="swingProfileForm(${JSON.stringify(meS.raw).replace(/"/g,"&quot;")})">Mi perfil swinger</button>
+    <button class="ghost small" onclick="swingBoost()">🚀 Boost</button></div>
+    <div class="row">${[["todos","Todos"],...SWING_TYPES].map(([t,l]) =>
+      `<button class="${swingTypeFilter===t?"":"ghost"} small" onclick="swingTypeFilter='${t}';render()">${l}</button>`).join("")}</div>
+    <div class="card"><h3>Quién te dio like (${likes.count})</h3>
+    ${likes.likes.map(l => l.blurred ? `<p class="muted">🔒 ${esc(l.label)}</p>`
+      : `<div class="row">${avatar(l.name, l.photoMediaId)}<div class="grow"><b>${esc(l.name)}, ${l.age}</b> · ${esc(l.typeLabel)}
+         <div class="muted">${esc(l.city)}, ${esc(l.country)}</div></div>
+         <button class="small" onclick="swingSwipe(${l.userId},'like')">❤️ Match</button></div>`).join("")
+      || '<p class="muted">Todavía nadie. Desliza y haz match.</p>'}
+    ${likes.premium ? "" : '<button class="small" onclick="go(\'profile\')">Premium $69 los primeros 3 meses, después $89: ver quién</button>'}</div>
+    <h3>Descubrir</h3>
+    ${disc.profiles.map(swingCard).join("") || '<div class="card muted">No hay perfiles nuevos con ese filtro. Invita gente o cambia el tipo.</div>'}
+    <h3>Tus matches (${matches.matches.length})</h3>
+    ${matches.matches.map(m => `<div class="card row">${avatar(m.name, m.photoMediaId)}
+      <div class="grow"><b>${esc(m.name)}, ${m.age}</b> · ${esc(m.typeLabel)}
+      <div class="muted">${esc(m.city)}, ${esc(m.country)}</div></div>
+      <button class="small" onclick="openSwingChat(${m.userId},'${esc(m.name)}')">Chat</button></div>`).join("")
+      || '<div class="card muted">Sin matches todavía.</div>'}`);
+}
+function swingCard(p) {
+  const photo = p.covered
+    ? (p.previewUsed ? `<div class="covered">🔞 Foto de adultos<br><b>Premium $69 los primeros 3 meses, después $89 para seguir viendo</b><br>
+        <button class="small" onclick="go('profile')">Pagar Premium</button></div>`
+      : `<div class="covered">🔞 Foto de adultos<br>
+        <button class="small" data-media="${p.previewMediaId}" onclick="swingPreview(this)">Vista previa de 1 segundo</button>
+        <div class="muted">Una sola vez. Después, Premium $69 los primeros 3 meses, después $89.</div></div>`)
+    : p.photoMediaId ? `<img class="post-media" src="/media/${p.photoMediaId}" alt="">` : "";
+  const partner = p.partnerName ? ` con ${esc(p.partnerName)}${p.partnerAge ? ", " + p.partnerAge : ""}` : "";
+  return `<article class="card">${photo}
+    <h3>${esc(p.name)}, ${p.age}${partner} ${p.boosted ? "🚀" : ""}</h3>
+    <div><span class="badge">${esc(p.typeLabel)}</span></div>
+    <div class="muted">📍 ${esc(p.city)}${p.state ? ", " + esc(p.state) : ""}, ${esc(p.country)}${p.distanceKm != null ? ` · a ${p.distanceKm} km` : ""}</div>
+    <p>${esc(p.bio)}</p>
+    ${p.seeking.length ? `<p><b>Buscan:</b> ${p.seeking.map(esc).join(" · ")}</p>` : ""}
+    ${p.limits ? `<p><b>Límites:</b> ${esc(p.limits)}</p>` : ""}
+    ${p.rules ? `<p><b>Sus reglas:</b> ${esc(p.rules)}</p>` : ""}
+    <div class="actions">
+      <button class="ghost" onclick="swingSwipe(${p.userId},'pass')">✖ Pasar</button>
+      <button onclick="swingSwipe(${p.userId},'like')">❤️ Me gusta</button>
+      <button class="ghost small" onclick="reportTarget('user',${p.userId})">🚩 Reportar</button>
+      <button class="ghost small" onclick="blockUser(${p.userId})">Bloquear</button>
+    </div></article>`;
+}
+window.swingPreview = async btn => {
+  try { const d = await api(`/api/dating/preview/${btn.dataset.media}`, { method: "POST", body: {} });
+    btn.closest(".covered").outerHTML = `<img class="post-media" src="/media/${d.mediaId}" alt="">`;
+    if (!d.unlimited) setTimeout(() => render(), 1000);
+  } catch (e) { alert(e.message); render(); }
+};
+function swingProfileForm(raw) {
+  const r = raw || {};
+  const seeking = (r.seeking || "").split("|");
+  shell(`<h2>🔥 Tu perfil swinger</h2>
+    <p class="muted">Solo mayores de 18, también tu pareja. Tu GPS se redondea a ~1 km, nunca exacto.
+    México al frente; si eres de otro país, elígelo abajo. Sé claro con qué buscas, tus límites y tus reglas:
+    eso evita malos ratos y atrae a la gente correcta.</p>
+    <div class="card">
+    <label class="muted">¿Qué eres?</label>
+    <select id="sType">${SWING_TYPES.map(([t,l]) => `<option value="${t}" ${r.profile_type===t?"selected":""}>${l}</option>`).join("")}</select>
+    <input id="sName" placeholder="Tu nombre o apodo" value="${esc(r.display_name || me.name)}">
+    <input id="sPartner" placeholder="Nombre de tu pareja (parejas y cornudos)" value="${esc(r.partner_name || "")}">
+    <input id="sPartnerAge" type="number" min="18" placeholder="Edad de tu pareja" value="${r.partner_age || ""}">
+    <textarea id="sBio" placeholder="Cuéntense en una línea: quiénes son, experiencia, ambiente que les gusta">${esc(r.bio || "")}</textarea>
+    <label class="muted">¿Qué buscan?</label>
+    ${SWING_SEEKING.map(s => `<label class="check"><input type="checkbox" class="sSeeking" value="${esc(s)}" ${seeking.includes(s)?"checked":""}><span>${esc(s)}</span></label>`).join("")}
+    <textarea id="sLimits" placeholder="Límites: lo que NO quieren (ej. sin besos, con protección siempre, nada sin avisar)">${esc(r.limits_text || "")}</textarea>
+    <textarea id="sRules" placeholder="Sus reglas (ej. primero café en lugar público, todo juntos, ella decide)">${esc(r.rules_text || "")}</textarea>
+    <label class="muted">País</label>
+    <select id="sCountry">${COUNTRIES.map(c => `<option ${(r.country||"México")===c?"selected":""}>${c}</option>`).join("")}</select>
+    <label class="muted">Estado (México)</label>
+    <select id="sState"><option value="">Elige tu estado</option>${MX_STATES.map(s => `<option ${r.state===s?"selected":""}>${s}</option>`).join("")}</select>
+    <input id="sCity" placeholder="Ciudad: Cancún, Playa del Carmen, Tulum, CDMX…" value="${esc(r.city || me.city || "")}">
+    <button class="ghost" onclick="useGps(true)">📍 Usar mi GPS (recomendado)</button>
+    <div id="gpsMsg" class="muted">${r.lat ? "GPS guardado (redondeado ~1 km)." : "Sin GPS: te ubicamos por tu ciudad."}</div>
+    <label class="muted">Foto</label><input id="sPhoto" type="file" accept="image/*">
+    <label class="check"><input type="checkbox" id="sAdult"><span>🔞 Mi foto es contenido de adultos (tapada: previa de 1 segundo, luego Premium)</span></label>
+    <label class="check"><input type="checkbox" id="sConsent"><span>Soy mayor de 18 (y mi pareja también) y acepto la regla de oro:
+    todo con consentimiento de todas las partes, un «no» es no, y nada de servicios sexuales pagados.</span></label>
+    <button style="width:100%" onclick="saveSwingProfile()">Guardar y descubrir gente</button></div>`);
+}
+window.saveSwingProfile = async () => {
+  try { const f = document.getElementById("sPhoto").files[0];
+    await api("/api/swing/me", { method: "POST", body: {
+      type: document.getElementById("sType").value, name: document.getElementById("sName").value,
+      partnerName: document.getElementById("sPartner").value,
+      partnerAge: document.getElementById("sPartnerAge").value || null,
+      bio: document.getElementById("sBio").value,
+      seeking: [...document.querySelectorAll(".sSeeking:checked")].map(x => x.value),
+      limits: document.getElementById("sLimits").value, rules: document.getElementById("sRules").value,
+      country: document.getElementById("sCountry").value, state: document.getElementById("sState").value,
+      city: document.getElementById("sCity").value, photoAdult: document.getElementById("sAdult").checked,
+      acceptConsent: document.getElementById("sConsent").checked,
+      ...(gpsCoords || {}), dataUrl: f ? await fileToDataUrl(f) : null } });
+    render();
+  } catch (e) { alert(e.message); }
+};
+window.swingSwipe = async (id, action) => {
+  try { const d = await api("/api/swing/swipe", { method: "POST", body: { targetId: id, action } });
+    if (d.match) alert("¡Match! Ya pueden chatear 🔥");
+    render();
+  } catch (e) { alert(e.message); if (e.data?.price) go("profile"); }
+};
+window.swingBoost = async () => { try { const d = await api("/api/swing/boost", { method: "POST", body: {} }); alert(d.message); render(); } catch (e) { alert(e.message); } };
+window.openSwingChat = (id, name) => { swingChat = { id, name }; view = "swing"; render(); };
+async function swingChatView() {
+  const d = await api(`/api/swing/chat/${swingChat.id}`);
+  shell(`<h2>🔥 ${esc(swingChat.name)}</h2>
+    <p class="muted">Chat entre adultos, sin censura. Todo con consentimiento; un «no» es no.
+    ${d.premium ? "Premium: chat completo con fotos." : "Gratis: texto sin límite. Premium $69 los primeros 3 meses, después $89: mandar fotos y ver las de adultos sin previa."}</p>
+    <button class="ghost small" onclick="swingChat=null;render()">← Volver a Swingers</button>
+    <button class="ghost small" onclick="reportTarget('user',${swingChat.id})">🚩 Reportar</button>
+    <button class="ghost small" onclick="blockUser(${swingChat.id})">Bloquear</button>` +
+    d.messages.map(m => `<div class="msg ${m.mine ? "mine" : ""}">${esc(m.body)}
+      ${m.covered ? (m.previewUsed
+        ? `<div class="covered">🔞 Contenido de adultos<br><b>Premium $69 los primeros 3 meses, después $89 para seguir viendo</b></div>`
+        : `<div class="covered">🔞 Contenido de adultos<br>
+           <button class="small" data-media="${m.previewMediaId}" onclick="swingPreview(this)">Vista previa de 1 segundo</button></div>`)
+        : m.mediaId ? (String(m.mediaMime).startsWith("video")
+          ? `<video class="post-media" src="/media/${m.mediaId}" controls playsinline></video>`
+          : `<img class="post-media" src="/media/${m.mediaId}" alt="">`) : ""}</div>`).join("") +
+    `<div class="card"><input id="sMsg" placeholder="Escribe un mensaje">
+     <input id="sMsgFile" type="file" accept="image/*,video/*">
+     <label class="check"><input type="checkbox" id="sMsgAdult"><span>🔞 Foto de adultos</span></label>
+     <button onclick="sendSwingMsg()">Enviar</button></div>`);
+}
+window.sendSwingMsg = async () => { try { const f = document.getElementById("sMsgFile").files[0];
+  await api(`/api/swing/chat/${swingChat.id}`, { method: "POST", body: {
+    body: document.getElementById("sMsg").value, adult: document.getElementById("sMsgAdult").checked,
+    dataUrl: f ? await fileToDataUrl(f) : null } }); render();
+  } catch (e) { alert(e.message); if (e.data?.price) go("profile"); } };

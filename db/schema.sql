@@ -142,3 +142,28 @@ CREATE TABLE IF NOT EXISTS dating_previews (
   media_id INT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
   previewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, media_id));
+-- Swingers: parejas, unicornios, chicos y cornudos. Solo 18+, consentimiento.
+CREATE TABLE IF NOT EXISTS swing_profiles (
+  user_id INT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  display_name TEXT NOT NULL DEFAULT '', profile_type TEXT NOT NULL DEFAULT 'pareja',
+  partner_name TEXT NOT NULL DEFAULT '', partner_age INT,
+  bio TEXT NOT NULL DEFAULT '', seeking TEXT NOT NULL DEFAULT '',
+  limits_text TEXT NOT NULL DEFAULT '', rules_text TEXT NOT NULL DEFAULT '',
+  photo_media_id INT REFERENCES media(id), photo_adult BOOLEAN NOT NULL DEFAULT FALSE,
+  country TEXT NOT NULL DEFAULT 'México', state TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '',
+  lat DOUBLE PRECISION, lng DOUBLE PRECISION,
+  active BOOLEAN NOT NULL DEFAULT TRUE, boost_until TIMESTAMPTZ, boost_month TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS swing_swipes (
+  swiper_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  action TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (swiper_id, target_id));
+CREATE TABLE IF NOT EXISTS swing_messages (
+  id SERIAL PRIMARY KEY, sender_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  recipient_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE, body TEXT NOT NULL DEFAULT '',
+  media_id INT REFERENCES media(id), adult BOOLEAN NOT NULL DEFAULT FALSE,
+  read_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- Premium: 2 días gratis al registrarse; $69 primeros 3 meses pagados, luego $89.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_started_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_payments INT NOT NULL DEFAULT 0;

@@ -12,15 +12,23 @@ async function client() {
     return { status: r.status, data: await r.json().catch(() => ({})) };
   };
 }
-async function register(email, name, birthDate = "1995-05-05") {
+let founderClient = null;
+async function register(email, name, birthDate = "1995-05-05", keepTrial = false) {
   const c = await client();
   const r1 = await c("/api/auth/request-code", { method: "POST", body: { email } });
   const r2 = await c("/api/auth/verify", { method: "POST",
     body: { email, code: r1.data.devCode, name, city: "Cancún", birthDate, acceptRules: true } });
+  // La prueba de 2 días gratis hace Premium a todo nuevo: para probar el modo
+  // gratis, el fundador la vence de inmediato salvo que se pida conservarla.
+  if (founderClient && r2.data.user && !keepTrial)
+    await founderClient(`/api/admin/users/${r2.data.user.id}/expire-trial`, { method: "POST", body: {} });
   return { c, r2 };
 }
 const health = await fetch(BASE + "/health").then(r => r.json());
 check("health", health.ok);
+founderClient = await client();
+await founderClient("/api/founder/claim", { method: "POST",
+  body: { code: process.env.FOUNDER_CLAIM_CODE || "test-founder", email: "fundador@test.mx", pin: "1234" } });
 
 const minor = await register("menor@test.mx", "Menor", "2015-01-01");
 check("registro rechaza menor de 18", minor.r2.status === 403);
@@ -41,7 +49,7 @@ check("adulto tapado para gratis", covered?.covered === true && covered.body ===
 const prev1 = await luis.c(`/api/posts/${adultPost.data.id}/preview`, { method: "POST", body: {} });
 check("vista previa 1 segundo una vez", prev1.status === 200 && prev1.data.body === "solo adultos" && prev1.data.previewSeconds === 1);
 const prev2 = await luis.c(`/api/posts/${adultPost.data.id}/preview`, { method: "POST", body: {} });
-check("segunda vez bloqueada: pagar Premium $89", prev2.status === 402 && prev2.data.previewUsed === true && prev2.data.price === 89);
+check("segunda vez bloqueada: pagar Premium promo $69", prev2.status === 402 && prev2.data.previewUsed === true && prev2.data.price === 69);
 feed = await luis.c("/api/feed");
 const afterPrev = feed.data.posts.find(p => p.id === adultPost.data.id);
 check("tras previa sigue tapado y marcado usado (no se reinicia recargando)",
@@ -105,8 +113,8 @@ feed = await luis.c("/api/feed");
 check("reportado pasa a revisión tapado (adulto)", feed.data.posts.find(p => p.id === post.data.id)?.adult === true);
 
 const premium = await ana.c("/api/premium");
-check("premium $89 / tarjeta $98 / concepto plaza",
-  premium.data.price === 89 && premium.data.priceCard === 98 && premium.data.concept === "plaza");
+check("premium promo $69 / tarjeta $76 / después $89 / concepto plaza",
+  premium.data.price === 69 && premium.data.priceCard === 76 && premium.data.priceLater === 89 && premium.data.concept === "plaza");
 
 const founderClaim = await (await client())("/api/founder/claim",
   { method: "POST", body: { code: process.env.FOUNDER_CLAIM_CODE || "test-founder", email: "fundador@test.mx", pin: "1234" } });
@@ -218,6 +226,78 @@ const boostPrem = await luis.c("/api/dating/boost", { method: "POST", body: {} }
 check("boost Premium ok", boostPrem.status === 200);
 const rewindPrem = await luis.c("/api/dating/rewind", { method: "POST", body: {} });
 check("retroceder Premium ok", rewindPrem.status === 200);
+
+// ---------- Prueba gratis 2 días + promo $69 x3 meses ----------
+const nuevo = await register("nuevo@test.mx", "Nuevo", "1995-05-05", true);
+const nuevoPrem = await nuevo.c("/api/premium");
+check("2 días gratis al registrarse, sin pagar", nuevoPrem.data.premium === true && nuevoPrem.data.trial === true && nuevoPrem.data.price === 69);
+const nuevoFeed = await nuevo.c("/api/feed");
+check("en prueba ve adultos sin límite", nuevoFeed.data.posts.find(p => p.id === adultPost.data.id)?.body === "solo adultos");
+await founderClient(`/api/admin/users/${nuevo.r2.data.user.id}/expire-trial`, { method: "POST", body: {} });
+const trasPrueba = await nuevo.c("/api/premium");
+check("al vencer la prueba se corta solo", trasPrueba.data.premium === false && trasPrueba.data.price === 69);
+for (let i = 1; i <= 3; i++) {
+  await fetch(BASE + "/webhooks/stripe", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "checkout.session.completed", data: { object: { id: "promo-" + i,
+      payment_status: "paid", amount_total: 7600, customer_email: "nuevo@test.mx",
+      metadata: { app: "la-plaza", user_id: String(nuevo.r2.data.user.id) } } } }) });
+  const pr = await nuevo.c("/api/premium");
+  check(`mes pagado ${i}: ${i < 3 ? "sigue promo $69" : "pasa a $89"}`,
+    pr.data.premium === true && pr.data.price === (i < 3 ? 69 : 89));
+}
+
+// ---------- Swingers ----------
+const pareja = await register("pareja@test.mx", "Ana y Beto");
+const uni = await register("uni@test.mx", "Uni");
+const cornudo = await register("cornudo@test.mx", "Carlos");
+const noConsent = await pareja.c("/api/swing/me", { method: "POST",
+  body: { type: "pareja", name: "Ana y Beto", partnerName: "Beto", partnerAge: 30 } });
+check("swingers exige aceptar consentimiento", noConsent.status === 400);
+const partnerMinor = await pareja.c("/api/swing/me", { method: "POST",
+  body: { type: "pareja", name: "Ana y Beto", partnerAge: 16, acceptConsent: true } });
+check("pareja menor rechazada", partnerMinor.status === 403);
+await pareja.c("/api/swing/me", { method: "POST", body: { type: "pareja", name: "Ana y Beto",
+  partnerName: "Beto", partnerAge: 32, bio: "pareja de Cancún", seeking: ["Intercambio suave", "Amistad primero"],
+  limits: "Con protección siempre", rules: "Primero café en lugar público", country: "México",
+  state: "Quintana Roo", city: "Cancún", lat: 21.1619, lng: -86.8515, acceptConsent: true } });
+await uni.c("/api/swing/me", { method: "POST", body: { type: "unicornio", name: "Uni", bio: "unicornio de Playa",
+  seeking: ["Trío MHM"], limits: "Ella decide", rules: "Sin fotos sin permiso", country: "México",
+  state: "Quintana Roo", city: "Playa del Carmen", lat: 20.6296, lng: -87.0739,
+  photoAdult: true, dataUrl: png, acceptConsent: true } });
+await cornudo.c("/api/swing/me", { method: "POST", body: { type: "cornudo", name: "Carlos",
+  partnerName: "Luz", partnerAge: 29, bio: "cornudo con su pareja", seeking: ["Ver / que nos vean"],
+  country: "México", city: "Tulum", acceptConsent: true } });
+const sDisc = await pareja.c("/api/swing/discover");
+const uniCard = sDisc.data.profiles.find(p => p.name === "Uni");
+check("swingers descubre unicornio con distancia GPS", !!uniCard && uniCard.type === "unicornio" && uniCard.distanceKm > 50);
+check("swingers muestra qué busca, límites y reglas", uniCard.seeking.includes("Trío MHM") && uniCard.limits === "Ella decide" && uniCard.rules === "Sin fotos sin permiso");
+check("foto adultos swingers tapada", uniCard.covered === true && uniCard.photoMediaId === null);
+const sPrev = await pareja.c(`/api/dating/preview/${uniCard.previewMediaId}`, { method: "POST", body: {} });
+check("previa swingers 1 segundo", sPrev.status === 200 && sPrev.data.previewSeconds === 1);
+const sPrev2 = await pareja.c(`/api/dating/preview/${uniCard.previewMediaId}`, { method: "POST", body: {} });
+check("previa swingers segunda vez paga", sPrev2.status === 402);
+const sFilter = await pareja.c("/api/swing/discover?type=cornudo");
+check("filtro por tipo gratis", sFilter.data.profiles.length === 1 && sFilter.data.profiles[0].type === "cornudo");
+const sFilterPrem = await pareja.c("/api/swing/discover?maxKm=10");
+check("filtro distancia es Premium", sFilterPrem.status === 402);
+await uni.c("/api/swing/swipe", { method: "POST", body: { targetId: pareja.r2.data.user.id, action: "like" } });
+const sLikesFree = await pareja.c("/api/swing/likes");
+check("swingers gratis likes tapados", sLikesFree.data.count === 1 && sLikesFree.data.likes[0].blurred === true);
+const sMatch = await pareja.c("/api/swing/swipe", { method: "POST", body: { targetId: uni.r2.data.user.id, action: "like" } });
+check("match swingers", sMatch.data.match === true);
+const sChat = await pareja.c(`/api/swing/chat/${uni.r2.data.user.id}`, { method: "POST", body: { body: "hola, todo con consentimiento" } });
+check("chat swingers entre match", sChat.status === 200);
+const sPhotoFree = await pareja.c(`/api/swing/chat/${uni.r2.data.user.id}`, { method: "POST", body: { body: "foto", adult: true, dataUrl: png } });
+check("foto en chat swingers es Premium", sPhotoFree.status === 402);
+const sChatNo = await cornudo.c(`/api/swing/chat/${uni.r2.data.user.id}`, { method: "POST", body: { body: "hola" } });
+check("chat swingers sin match bloqueado", sChatNo.status === 403);
+const sBoostFree = await pareja.c("/api/swing/boost", { method: "POST", body: {} });
+check("boost swingers gratis bloqueado", sBoostFree.status === 402);
+const sReport = await pareja.c("/api/reports", { method: "POST",
+  body: { targetType: "user", targetId: cornudo.r2.data.user.id, reason: "prueba reporte swingers" } });
+check("reportar en swingers", sReport.status === 200);
+const appJs2 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+check("cliente muestra Swingers y 2 días gratis", appJs2.includes("🔥 Swingers") && appJs2.includes("2 días gratis"));
 
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);
