@@ -135,8 +135,8 @@ feed = await luis.c("/api/feed");
 check("reportado pasa a revisión tapado (adulto)", feed.data.posts.find(p => p.id === post.data.id)?.adult === true);
 
 const premium = await ana.c("/api/premium");
-check("premium promo $69 / tarjeta $76 / después $89 / concepto plaza",
-  premium.data.price === 69 && premium.data.priceCard === 76 && premium.data.priceLater === 89 && premium.data.concept === "plaza");
+check("premium promo $69 / tarjeta $76 / después $119 / concepto plaza",
+  premium.data.price === 69 && premium.data.priceCard === 76 && premium.data.priceLater === 119 && premium.data.concept === "plaza");
 
 const founderClaim = await (await client())("/api/founder/claim",
   { method: "POST", body: { code: process.env.FOUNDER_CLAIM_CODE || "test-founder", email: "fundador@test.mx", pin: "1234" } });
@@ -249,7 +249,7 @@ check("boost Premium ok", boostPrem.status === 200);
 const rewindPrem = await luis.c("/api/dating/rewind", { method: "POST", body: {} });
 check("retroceder Premium ok", rewindPrem.status === 200);
 
-// ---------- Prueba gratis 1 día + promo $69 x3 meses ----------
+// ---------- Prueba gratis 1 día + promo $69 x2 meses, luego $119 ----------
 const recien = await register("recien@test.mx", "Nuevo", "1995-05-05", true);
 const nuevoPrem = await recien.c("/api/premium");
 check("1 día gratis al registrarse, sin pagar", nuevoPrem.data.premium === true && nuevoPrem.data.trial === true && nuevoPrem.data.price === 69);
@@ -266,8 +266,8 @@ for (let i = 1; i <= 3; i++) {
       payment_status: "paid", amount_total: 7600, customer_email: "recien@test.mx",
       metadata: { app: "la-plaza", user_id: String(recien.r2.data.user.id) } } } }) });
   const pr = await recien.c("/api/premium");
-  check(`mes pagado ${i}: ${i < 3 ? "sigue promo $69" : "pasa a $89"}`,
-    pr.data.premium === true && pr.data.price === (i < 3 ? 69 : 89));
+  check(`mes pagado ${i}: ${i < 2 ? "sigue promo $69" : "pasa a $119"}`,
+    pr.data.premium === true && pr.data.price === (i < 2 ? 69 : 119));
 }
 
 // ---------- Swingers ----------

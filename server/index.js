@@ -15,16 +15,16 @@ import path from "node:path";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
 const BASE = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;
-const PRICE = 89;          // Premium normal $89 MXN/mes (transferencia)
-const PRICE_CARD = 98;     // tarjeta: comisión incluida, neto $89
-const PRICE_PROMO = 69;    // primeros 3 meses pagados: $69 transferencia
+const PRICE = 119;         // Premium normal $119 MXN/mes desde el tercer mes (transferencia)
+const PRICE_CARD = 129;    // tarjeta: comisión incluida, neto $119
+const PRICE_PROMO = 69;    // primeros 2 meses pagados: $69 transferencia
 const PRICE_PROMO_CARD = 76; // tarjeta promo: comisión incluida, neto $69
-const PROMO_MONTHS = 3;
+const PROMO_MONTHS = 2;
 const TRIAL_DAYS = 1;      // 1 día gratis (24 horas) al registrarse, una sola vez
 const priceFor = (u) => (u && (u.premium_payments || 0) >= PROMO_MONTHS)
   ? { price: PRICE, priceCard: PRICE_CARD, promo: false }
   : { price: PRICE_PROMO, priceCard: PRICE_PROMO_CARD, promo: true };
-const PRICE_TEXT = "$69 al mes los primeros 3 meses, después $89";
+const PRICE_TEXT = "$69 al mes los primeros 2 meses, después $119";
 const CONCEPT = "plaza";   // concepto SPEI exacto
 const FOUNDER_CODE = process.env.FOUNDER_CLAIM_CODE || "";
 const CRON_SECRET = process.env.CRON_SECRET || "";
@@ -250,7 +250,7 @@ app.post("/api/auth/verify", async (req, res) => {
     user = (await q(`INSERT INTO users (email,name,city,birth_date,trial_started_at,premium_until)
       VALUES ($1,$2,$3,$4,now(),now()+interval '1 day') RETURNING *`,
       [email, name, clean(req.body.city, 80), birth])).rows[0];
-    await notify(user.id, "premium", "Tienes 1 día gratis de Premium. Al terminar, $69 al mes los primeros 3 meses, después $89.");
+    await notify(user.id, "premium", "Tienes 1 día gratis de Premium. Al terminar, $69 al mes los primeros 2 meses, después $119.");
   }
   if (user.suspended) return res.status(403).json({ error: "Tu cuenta está suspendida." });
   await q("UPDATE login_codes SET used=TRUE WHERE id=$1", [row.id]);
@@ -602,7 +602,7 @@ app.post("/api/posts/:id/preview", requireUser, async (req, res) => {
     return res.status(402).json(post.creator_id
       ? { error: `Suscríbete por $${creator?.price_mxn} al mes para seguir viendo.`, previewUsed: true,
           creatorId: post.creator_id, creatorPrice: creator?.price_mxn }
-      : { error: "Paga Premium ($69 los primeros 3 meses, después $89) para seguir viendo.", previewUsed: true,
+      : { error: "Paga Premium ($69 los primeros 2 meses, después $119) para seguir viendo.", previewUsed: true,
           price: priceFor(req.user).price, priceCard: priceFor(req.user).priceCard, priceLater: PRICE, concept: CONCEPT });
   res.json({ ...full, previewSeconds: 1 });
 });
@@ -1246,9 +1246,9 @@ app.post("/api/dating/swipe", requireUser, async (req, res) => {
       COALESCE(SUM(CASE WHEN action='super' THEN 1 ELSE 0 END),0)::int AS supers
     FROM dating_swipes WHERE swiper_id=$1 AND created_at>=$2`, [req.user.id, new Date().toISOString().slice(0,10)])).rows[0];
   if (!premium && today.n >= 15)
-    return res.status(402).json({ error: "Se acabaron tus 15 perfiles de hoy. Premium ($69 los primeros 3 meses, después $89): sin límite.", price: priceFor(req.user).price });
+    return res.status(402).json({ error: "Se acabaron tus 15 perfiles de hoy. Premium ($69 los primeros 2 meses, después $119): sin límite.", price: priceFor(req.user).price });
   if (!premium && action === "super" && today.supers >= 1)
-    return res.status(402).json({ error: "Tu Super Like de hoy ya se usó. Premium ($69 los primeros 3 meses, después $89): más Super Likes.", price: priceFor(req.user).price });
+    return res.status(402).json({ error: "Tu Super Like de hoy ya se usó. Premium ($69 los primeros 2 meses, después $119): más Super Likes.", price: priceFor(req.user).price });
   await q(`INSERT INTO dating_swipes (swiper_id,target_id,action) VALUES ($1,$2,$3)
     ON CONFLICT (swiper_id,target_id) DO UPDATE SET action=$3, created_at=now()`,
     [req.user.id, targetId, action]);
@@ -1263,7 +1263,7 @@ app.post("/api/dating/swipe", requireUser, async (req, res) => {
   res.json({ ok: true, match });
 });
 app.post("/api/dating/rewind", requireUser, async (req, res) => {
-  if (!isPremium(req.user)) return res.status(402).json({ error: "Retroceder es Premium ($69 los primeros 3 meses, después $89).", price: priceFor(req.user).price });
+  if (!isPremium(req.user)) return res.status(402).json({ error: "Retroceder es Premium ($69 los primeros 2 meses, después $119).", price: priceFor(req.user).price });
   const last = (await q("SELECT * FROM dating_swipes WHERE swiper_id=$1 ORDER BY created_at DESC LIMIT 1", [req.user.id])).rows[0];
   if (last) await q("DELETE FROM dating_swipes WHERE swiper_id=$1 AND target_id=$2", [req.user.id, last.target_id]);
   res.json({ ok: true, targetId: last?.target_id || null });
@@ -1277,13 +1277,13 @@ app.get("/api/dating/likes", requireUser, async (req, res) => {
     ORDER BY s.created_at DESC LIMIT 50`, [req.user.id])).rows;
   if (!isPremium(req.user))
     return res.json({ count: rows.length, premium: false,
-      likes: rows.map(() => ({ blurred: true, label: "Alguien te dio like 🔒 Premium ($69 los primeros 3 meses, después $89) para ver quién" })) });
+      likes: rows.map(() => ({ blurred: true, label: "Alguien te dio like 🔒 Premium ($69 los primeros 2 meses, después $119) para ver quién" })) });
   const likes = [];
   for (const p of rows) likes.push({ ...(await datingProfileView(p, req.user, mine)), super: p.action === "super" });
   res.json({ count: rows.length, premium: true, likes });
 });
 app.post("/api/dating/boost", requireUser, async (req, res) => {
-  if (!isPremium(req.user)) return res.status(402).json({ error: "Boost es Premium ($69 los primeros 3 meses, después $89).", price: priceFor(req.user).price });
+  if (!isPremium(req.user)) return res.status(402).json({ error: "Boost es Premium ($69 los primeros 2 meses, después $119).", price: priceFor(req.user).price });
   const month = new Date().toISOString().slice(0, 7);
   const mine = await myDating(req.user.id);
   if (!mine) return res.status(400).json({ error: "Crea tu perfil de citas primero." });
@@ -1296,7 +1296,7 @@ app.post("/api/dating/boost", requireUser, async (req, res) => {
 app.post("/api/dating/settings", requireUser, async (req, res) => {
   const premium = isPremium(req.user);
   if ((req.body.incognito || req.body.passportCountry || req.body.passportCity) && !premium)
-    return res.status(402).json({ error: "Incógnito y pasaporte son Premium ($69 los primeros 3 meses, después $89).", price: priceFor(req.user).price });
+    return res.status(402).json({ error: "Incógnito y pasaporte son Premium ($69 los primeros 2 meses, después $119).", price: priceFor(req.user).price });
   await q(`UPDATE dating_profiles SET incognito=$2, passport_country=$3, passport_city=$4 WHERE user_id=$1`,
     [req.user.id, req.body.incognito === true, clean(req.body.passportCountry, 60), clean(req.body.passportCity, 60)]);
   res.json({ ok: true });
@@ -1309,7 +1309,7 @@ app.post("/api/dating/preview/:mediaId", requireUser, async (req, res) => {
     return res.json({ ok: true, mediaId, unlimited: true });
   const used = await q("SELECT 1 FROM dating_previews WHERE user_id=$1 AND media_id=$2", [req.user.id, mediaId]);
   if (used.rows.length)
-    return res.status(402).json({ error: "Paga Premium ($69 los primeros 3 meses, después $89) para seguir viendo.", previewUsed: true, price: priceFor(req.user).price });
+    return res.status(402).json({ error: "Paga Premium ($69 los primeros 2 meses, después $119) para seguir viendo.", previewUsed: true, price: priceFor(req.user).price });
   await q("INSERT INTO dating_previews (user_id,media_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", [req.user.id, mediaId]);
   res.json({ ok: true, mediaId, previewSeconds: 1 });
 });
@@ -1450,7 +1450,7 @@ app.get("/api/swing/discover", requireUser, async (req, res) => {
   const premium = isPremium(req.user);
   // Gratis: filtro por tipo. Premium: filtros completos (distancia, qué buscan, país/ciudad).
   if ((req.query.maxKm || req.query.seeking || req.query.country || req.query.city) && !premium)
-    return res.status(402).json({ error: "Filtros completos son Premium ($69 los primeros 3 meses, después $89).", price: priceFor(req.user).price });
+    return res.status(402).json({ error: "Filtros completos son Premium ($69 los primeros 2 meses, después $119).", price: priceFor(req.user).price });
   const blocked = await blockedIds(req.user.id);
   const rows = (await q(`SELECT s.*, u.name, u.birth_date FROM swing_profiles s
     JOIN users u ON u.id=s.user_id
@@ -1496,7 +1496,7 @@ app.post("/api/swing/swipe", requireUser, async (req, res) => {
       WHERE swiper_id=$1 AND action='like' AND created_at>=$2`,
       [req.user.id, new Date().toISOString().slice(0, 10)])).rows[0];
     if (today.n >= 15)
-      return res.status(402).json({ error: "Se acabaron tus 15 me gusta de hoy. Premium ($69 los primeros 3 meses, después $89): sin límite.", price: priceFor(req.user).price });
+      return res.status(402).json({ error: "Se acabaron tus 15 me gusta de hoy. Premium ($69 los primeros 2 meses, después $119): sin límite.", price: priceFor(req.user).price });
   }
   await q(`INSERT INTO swing_swipes (swiper_id,target_id,action) VALUES ($1,$2,$3)
     ON CONFLICT (swiper_id,target_id) DO UPDATE SET action=$3, created_at=now()`,
@@ -1518,13 +1518,13 @@ app.get("/api/swing/likes", requireUser, async (req, res) => {
     ORDER BY sw.created_at DESC LIMIT 50`, [req.user.id])).rows;
   if (!isPremium(req.user))
     return res.json({ count: rows.length, premium: false,
-      likes: rows.map(() => ({ blurred: true, label: "Alguien te dio like 🔒 Premium ($69 los primeros 3 meses, después $89) para ver quién" })) });
+      likes: rows.map(() => ({ blurred: true, label: "Alguien te dio like 🔒 Premium ($69 los primeros 2 meses, después $119) para ver quién" })) });
   const likes = [];
   for (const p of rows) likes.push(await swingProfileView(p, req.user, mine));
   res.json({ count: rows.length, premium: true, likes });
 });
 app.post("/api/swing/boost", requireUser, async (req, res) => {
-  if (!isPremium(req.user)) return res.status(402).json({ error: "Boost es Premium ($69 los primeros 3 meses, después $89).", price: priceFor(req.user).price });
+  if (!isPremium(req.user)) return res.status(402).json({ error: "Boost es Premium ($69 los primeros 2 meses, después $119).", price: priceFor(req.user).price });
   const mine = await mySwing(req.user.id);
   if (!mine) return res.status(400).json({ error: "Crea tu perfil swinger primero." });
   const month = new Date().toISOString().slice(0, 7);
@@ -1575,7 +1575,7 @@ app.post("/api/swing/chat/:id", requireUser, async (req, res) => {
     const blocked = await blockedIds(req.user.id);
     if (blocked.includes(id)) return res.status(403).json({ error: "No puedes escribir a esta persona." });
     if (req.body.dataUrl && !isPremium(req.user))
-      return res.status(402).json({ error: "Mandar fotos en el chat es Premium ($69 los primeros 3 meses, después $89). El texto es gratis.", price: priceFor(req.user).price });
+      return res.status(402).json({ error: "Mandar fotos en el chat es Premium ($69 los primeros 2 meses, después $119). El texto es gratis.", price: priceFor(req.user).price });
     const adult = req.body.adult === true;
     let mediaId = null;
     if (req.body.dataUrl) mediaId = await saveMedia(req.user.id, req.body.dataUrl, adult);
@@ -1588,7 +1588,7 @@ app.post("/api/swing/chat/:id", requireUser, async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-// ---------- Premium ($69 los primeros 3 meses, después $89) (tarjeta $98 / transferencia $89, concepto «plaza») ----------
+// ---------- Premium ($69 los primeros 2 meses, después $119) (tarjeta $129 / transferencia $119, concepto «plaza») ----------
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
 async function activatePremium(userId, email, amount, method, reference) {
   const existing = await q("SELECT id FROM payments WHERE reference=$1", [reference]);
@@ -1641,7 +1641,7 @@ app.post("/webhooks/stripe", express.raw({ type: "application/json" }), async (r
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-// Revisión SPEI en Gmail: concepto exacto «plaza», monto $69 (primeros 3 meses) o $89.
+// Revisión SPEI en Gmail: concepto exacto «plaza», monto $69 (primeros 2 meses) o $119.
 async function sweepSpei() {
   const { GMAIL_CLIENT_ID: id, GMAIL_CLIENT_SECRET: secret, GMAIL_REFRESH_TOKEN: refresh } = process.env;
   if (!id || !secret || !refresh) return { checked: 0, note: "sin Gmail" };
@@ -1674,14 +1674,14 @@ async function sweepSpei() {
     }
     if (matchedIntent) continue;
     if (!hay.includes(CONCEPT)) continue;
-    const amountMatch = hay.match(/\$?\s?(69|89)(?:\.00)?\b/);
+    const amountMatch = hay.match(/\$?\s?(69|119)(?:\.00)?\b/);
     if (!amountMatch) continue;
     const paidAmount = Number(amountMatch[1]);
     // Atribución: correo del pagador si aparece; si no, único Premium esperando no se adivina:
     // se registra el pago y el fundador lo ve en su panel.
     const emailMatch = hay.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/);
     const payer = emailMatch ? (await q("SELECT * FROM users WHERE email=$1", [emailMatch[0]])).rows[0] : null;
-    if (payer && priceFor(payer).price !== paidAmount) continue; // monto según su mes: 69 promo / 89 normal
+    if (payer && priceFor(payer).price !== paidAmount) continue; // monto según su mes: 69 promo / 119 normal
     const ok = await activatePremium(payer?.id || null, emailMatch?.[0] || "", paidAmount, "transferencia", `spei:${m.id}`);
     if (ok) activated++;
   }
@@ -1804,7 +1804,7 @@ app.get("/api/rules", (_req, res) => res.json({ rules: [
   "Contenido de adultos: permitido entre adultos, siempre marcado como «contenido de adultos». Se muestra tapado: gratis puedes ver cada publicación por 1 segundo una sola vez; para seguir viendo, Premium.",
   "Prohibido siempre: contenido de menores de edad, contenido sin consentimiento de las personas que aparecen, y cualquier contenido ilegal. Quien lo suba pierde su cuenta de inmediato y el caso se reporta a las autoridades.",
   "Reporta lo que veas ilegal o sin consentimiento con el botón Reportar. Bloquea a quien no quieras ver.",
-  "Premium: 1 día gratis al registrarte (una sola vez por cuenta, sin tarjeta). Después $69 MXN al mes los primeros 3 meses y $89 al mes en adelante, por transferencia (concepto «plaza») o tarjeta con comisión incluida ($76 promo / $98 normal). Al vencer sin pago, se corta de inmediato.",
+  "Premium: 1 día gratis al registrarte (una sola vez por cuenta, sin tarjeta). Después $69 MXN al mes los primeros 2 meses y $119 al mes en adelante, por transferencia (concepto «plaza») o tarjeta con comisión incluida ($76 promo / $129 normal). Al vencer sin pago, se corta de inmediato.",
   "Creadoras: verifican su mayoría de edad con identificación y selfie (solo las ve el fundador). Cada suscripción y mensaje pagado se reparte 79% para la creadora y 21% para La Plaza. Los pagos llegan a La Plaza por transferencia y a cada creadora se le deposita su 79% a su CLABE.",
   "Swingers: parejas, chicas unicornio, chicos y cornudos conociéndose entre adultos. Regla de oro: todo con consentimiento de todas las partes; un «no» es no, sin discusión. Respeta los límites y reglas que cada perfil escribe.",
   "En Swingers y Citas es conocer gente, no contratar: prohibidos los servicios sexuales pagados y los anuncios de prostitución. Quien ofrezca o pida eso pierde su cuenta.",

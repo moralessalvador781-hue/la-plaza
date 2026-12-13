@@ -136,7 +136,7 @@ async function render() {
 function loginView(msg = "") {
   shell(`<h1>La Plaza</h1><p>La red social de los adultos. Publica, haz amigos, únete a grupos y chatea.
     Sin la censura de las demás: el contenido de adultos va marcado y tapado; lo ves 1 segundo gratis y con Premium sin límite.</p>
-    <p><b>🎁 1 día gratis de Premium al registrarte</b>, sin tarjeta. Después, $69 al mes los primeros 3 meses y $89 en adelante.</p>
+    <p><b>🎁 1 día gratis de Premium al registrarte</b>, sin tarjeta. Después, $69 al mes los primeros 2 meses y $119 en adelante.</p>
     <p class="muted">Solo mayores de 18 años · <a href="#" onclick="rulesView();return false">Reglas</a></p>
     ${msg ? `<div class="error">${esc(msg)}</div>` : ""}
     <div class="card"><h2>Entrar o registrarte</h2>
@@ -225,14 +225,14 @@ const payGate = (id, p) => p && p.creatorId ? `<div class="covered">🔞 Solo su
   <button class="small" onclick="subscribeCreator(${p.creatorId},${id})">Suscribirme $${p.creatorPrice}</button>
   <div id="paybox-${id}"></div></div>`
  : `<div class="covered">🔞 Contenido de adultos<br>
-  <b>Paga Premium $69 los primeros 3 meses, después $89 para seguir viendo</b><br>
+  <b>Paga Premium $69 los primeros 2 meses, después $119 para seguir viendo</b><br>
   <button class="small" onclick="payBox(${id})">Pagar Premium</button>
   <div id="paybox-${id}"></div></div>`;
 function postCard(p) { lastPosts[p.id] = p;
   const media = p.covered ? (p.previewUsed ? payGate(p.id, p)
       : `<div class="covered">🔞 Contenido de adultos<br>
          <button class="small" onclick="previewPost(${p.id})">Vista previa de 1 segundo</button>
-         <div class="muted">Una sola vez. Después, ${p.creatorId ? "suscripción a la creadora" : "Premium $69 los primeros 3 meses, después $89"}.</div></div>`)
+         <div class="muted">Una sola vez. Después, ${p.creatorId ? "suscripción a la creadora" : "Premium $69 los primeros 2 meses, después $119"}.</div></div>`)
     : p.mediaId ? (String(p.mediaMime).startsWith("video")
         ? `<video ${ndv()} class="post-media" src="/media/${p.mediaId}" controls playsinline></video>`
         : `<img ${nd()} class="post-media" src="/media/${p.mediaId}" alt="">`) : "";
@@ -903,7 +903,7 @@ async function profileView() {
     ${tabContent}
     ${isMe ? `
     ${installButton()}
-    <div class="card"><h2>Premium: $69 al mes los primeros 3 meses, después $89</h2>
+    <div class="card"><h2>Premium: $69 al mes los primeros 2 meses, después $119</h2>
     <p class="muted">Contenido de adultos sin límite, insignia, historias destacadas y sin anuncios. ${prem.trial ? "Estás en tu día gratis." : me.premium ? "Ya lo tienes activo." : ""}</p>
     ${prem.clabe ? `<p>Transferencia: <b>$${prem.price || 69}</b> a la CLABE <b>${esc(prem.clabe)}</b>, concepto solo <b>plaza</b>.</p>
       <button class="ghost" onclick="navigator.clipboard.writeText('${esc(prem.clabe)}');alert('CLABE copiada')">Copiar CLABE</button>` : ""}
@@ -1331,7 +1331,7 @@ async function datingView() {
   shell(`<h2>💘 Citas</h2>
     <p class="muted">Gente cercana primero, con tu GPS. México al frente y abierto para todo el mundo. Solo 18+.
     ${disc.premium ? "Premium: sin límite, ves quién te dio like, Boost, pasaporte e incógnito."
-      : `Gratis: te quedan ${disc.swipesLeft} perfiles hoy y 1 Super Like. Premium $69 los primeros 3 meses, después $89 desbloquea todo.`}</p>
+      : `Gratis: te quedan ${disc.swipesLeft} perfiles hoy y 1 Super Like. Premium $69 los primeros 2 meses, después $119 desbloquea todo.`}</p>
     <div class="row"><button class="ghost small" onclick="datingProfileForm(${JSON.stringify(meD.raw).replace(/"/g,"&quot;")})">Mi perfil de citas</button>
     <button class="ghost small" onclick="useGps()">📍 Usar mi GPS</button>
     <button class="ghost small" onclick="datingBoost()">🚀 Boost</button>
@@ -1342,7 +1342,7 @@ async function datingView() {
          <div class="muted">${esc(l.city)}, ${esc(l.country)}${l.super ? " · ⭐ Super Like" : ""}</div></div>
          <button class="small" onclick="datingSwipe(${l.userId},'like')">❤️ Match</button></div>`).join("")
       || '<p class="muted">Todavía nadie. Desliza y haz match.</p>'}
-    ${likes.premium ? "" : '<button class="small" onclick="go(\'profile\')">Premium $69 los primeros 3 meses, después $89: ver quién</button>'}</div>
+    ${likes.premium ? "" : '<button class="small" onclick="go(\'profile\')">Premium $69 los primeros 2 meses, después $119: ver quién</button>'}</div>
     <div class="card"><h3>Pasaporte e incógnito ${disc.premium ? "" : "(Premium)"}</h3>
       <select id="passCountry">${COUNTRIES.map(c => `<option>${c}</option>`).join("")}</select>
       <input id="passCity" placeholder="Ciudad (ej. Cancún, Playa del Carmen, Tulum, CDMX)">
@@ -1358,11 +1358,11 @@ async function datingView() {
 }
 function datingCard(p) {
   const photo = p.covered
-    ? (p.previewUsed ? `<div class="covered">🔞 Foto de adultos<br><b>Premium $69 los primeros 3 meses, después $89 para seguir viendo</b><br>
+    ? (p.previewUsed ? `<div class="covered">🔞 Foto de adultos<br><b>Premium $69 los primeros 2 meses, después $119 para seguir viendo</b><br>
         <button class="small" onclick="go('profile')">Pagar Premium</button></div>`
       : `<div class="covered">🔞 Foto de adultos<br>
         <button class="small" data-media="${p.previewMediaId}" onclick="datingPreview(this,${p.userId})">Vista previa de 1 segundo</button>
-        <div class="muted">Una sola vez. Después, Premium $69 los primeros 3 meses, después $89.</div></div>`)
+        <div class="muted">Una sola vez. Después, Premium $69 los primeros 2 meses, después $119.</div></div>`)
     : p.photoMediaId ? `<img ${nd()} class="post-media" src="/media/${p.photoMediaId}" alt="">` : "";
   return `<article class="card">${photo}
     <h3>${esc(p.name)}, ${p.age} ${p.boosted ? "🚀" : ""}</h3>
@@ -1448,7 +1448,7 @@ async function datingChatView() {
     <button class="ghost small" onclick="datingChat=null;render()">← Volver a Citas</button>` +
     d.messages.map(m => `<div class="msg ${m.mine ? "mine" : ""}">${esc(m.body)}
       ${m.covered ? (m.previewUsed
-        ? `<div class="covered">🔞 Contenido de adultos<br><b>Premium $69 los primeros 3 meses, después $89 para seguir viendo</b></div>`
+        ? `<div class="covered">🔞 Contenido de adultos<br><b>Premium $69 los primeros 2 meses, después $119 para seguir viendo</b></div>`
         : `<div class="covered">🔞 Contenido de adultos<br>
            <button class="small" data-media="${m.previewMediaId}" onclick="datingMsgPreview(this)">Vista previa de 1 segundo</button></div>`)
         : m.mediaId ? (String(m.mediaMime).startsWith("video")
@@ -1485,7 +1485,7 @@ async function swingView() {
     Regla de oro: <b>todo con consentimiento de todas las partes</b>; un «no» es no. Es conocer gente, no contratar: nada de servicios pagados.
     Solo 18+. Gente cercana primero con tu GPS; México al frente, abierto al mundo.
     ${disc.premium ? "Premium: chat completo con fotos, ves quién te dio like, filtros completos y Boost."
-      : `Gratis: te quedan ${disc.likesLeft} me gusta hoy. Premium $69 los primeros 3 meses, después $89: sin límite, chat completo, quién te dio like, filtros y Boost.`}</p>
+      : `Gratis: te quedan ${disc.likesLeft} me gusta hoy. Premium $69 los primeros 2 meses, después $119: sin límite, chat completo, quién te dio like, filtros y Boost.`}</p>
     <div class="row"><button class="ghost small" onclick="swingProfileForm(${JSON.stringify(meS.raw).replace(/"/g,"&quot;")})">Mi perfil swinger</button>
     <button class="ghost small" onclick="swingBoost()">🚀 Boost</button></div>
     <div class="row">${[["todos","Todos"],...SWING_TYPES].map(([t,l]) =>
@@ -1496,7 +1496,7 @@ async function swingView() {
          <div class="muted">${esc(l.city)}, ${esc(l.country)}</div></div>
          <button class="small" onclick="swingSwipe(${l.userId},'like')">❤️ Match</button></div>`).join("")
       || '<p class="muted">Todavía nadie. Desliza y haz match.</p>'}
-    ${likes.premium ? "" : '<button class="small" onclick="go(\'profile\')">Premium $69 los primeros 3 meses, después $89: ver quién</button>'}</div>
+    ${likes.premium ? "" : '<button class="small" onclick="go(\'profile\')">Premium $69 los primeros 2 meses, después $119: ver quién</button>'}</div>
     <h3>Descubrir</h3>
     ${disc.profiles.map(swingCard).join("") || '<div class="card muted">No hay perfiles nuevos con ese filtro. Invita gente o cambia el tipo.</div>'}
     <h3>Tus matches (${matches.matches.length})</h3>
@@ -1508,11 +1508,11 @@ async function swingView() {
 }
 function swingCard(p) {
   const photo = p.covered
-    ? (p.previewUsed ? `<div class="covered">🔞 Foto de adultos<br><b>Premium $69 los primeros 3 meses, después $89 para seguir viendo</b><br>
+    ? (p.previewUsed ? `<div class="covered">🔞 Foto de adultos<br><b>Premium $69 los primeros 2 meses, después $119 para seguir viendo</b><br>
         <button class="small" onclick="go('profile')">Pagar Premium</button></div>`
       : `<div class="covered">🔞 Foto de adultos<br>
         <button class="small" data-media="${p.previewMediaId}" onclick="swingPreview(this)">Vista previa de 1 segundo</button>
-        <div class="muted">Una sola vez. Después, Premium $69 los primeros 3 meses, después $89.</div></div>`)
+        <div class="muted">Una sola vez. Después, Premium $69 los primeros 2 meses, después $119.</div></div>`)
     : p.photoMediaId ? `<img ${nd()} class="post-media" src="/media/${p.photoMediaId}" alt="">` : "";
   const partner = p.partnerName ? ` con ${esc(p.partnerName)}${p.partnerAge ? ", " + p.partnerAge : ""}` : "";
   return `<article class="card">${photo}
@@ -1595,13 +1595,13 @@ async function swingChatView() {
   const d = await api(`/api/swing/chat/${swingChat.id}`);
   shell(`<h2>🔥 ${esc(swingChat.name)}</h2>
     <p class="muted">Chat entre adultos, sin censura. Todo con consentimiento; un «no» es no.
-    ${d.premium ? "Premium: chat completo con fotos." : "Gratis: texto sin límite. Premium $69 los primeros 3 meses, después $89: mandar fotos y ver las de adultos sin previa."}</p>
+    ${d.premium ? "Premium: chat completo con fotos." : "Gratis: texto sin límite. Premium $69 los primeros 2 meses, después $119: mandar fotos y ver las de adultos sin previa."}</p>
     <button class="ghost small" onclick="swingChat=null;render()">← Volver a Swingers</button>
     <button class="ghost small" onclick="reportTarget('user',${swingChat.id})">🚩 Reportar</button>
     <button class="ghost small" onclick="blockUser(${swingChat.id})">Bloquear</button>` +
     d.messages.map(m => `<div class="msg ${m.mine ? "mine" : ""}">${esc(m.body)}
       ${m.covered ? (m.previewUsed
-        ? `<div class="covered">🔞 Contenido de adultos<br><b>Premium $69 los primeros 3 meses, después $89 para seguir viendo</b></div>`
+        ? `<div class="covered">🔞 Contenido de adultos<br><b>Premium $69 los primeros 2 meses, después $119 para seguir viendo</b></div>`
         : `<div class="covered">🔞 Contenido de adultos<br>
            <button class="small" data-media="${m.previewMediaId}" onclick="swingPreview(this)">Vista previa de 1 segundo</button></div>`)
         : m.mediaId ? (String(m.mediaMime).startsWith("video")

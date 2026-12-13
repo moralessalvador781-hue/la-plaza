@@ -21,10 +21,10 @@ en la app y push web, PWA instalable, español, teléfono primero.
 ## Dinero
 - **1 día gratis de Premium al registrarse** (solo 18+, una sola vez por
   cuenta/correo, sin tarjeta); al terminar se corta solo.
-- Después **Premium $69 MXN/mes los primeros 3 meses pagados y $89 en
+- Después **Premium $69 MXN/mes los primeros 2 meses pagados y $119 en
   adelante**: transferencia con concepto exacto **«plaza»** (CLABE visible,
-  detección SPEI por Gmail acepta $69 o $89 según el mes del usuario),
-  tarjeta **$76 promo / $98 normal** (comisión incluida, neto $69/$89)
+  detección SPEI por Gmail acepta $69 o $119 según el mes del usuario),
+  tarjeta **$76 promo / $129 normal** (comisión incluida, neto $69/$119)
   por Stripe Checkout + webhook.
 - Todo automático, sin aprobación: al detectarse el pago se activa solo;
   **al vencer sin pago se corta de inmediato** (barrido cada minuto y

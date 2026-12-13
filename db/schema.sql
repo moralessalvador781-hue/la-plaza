@@ -164,7 +164,7 @@ CREATE TABLE IF NOT EXISTS swing_messages (
   recipient_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE, body TEXT NOT NULL DEFAULT '',
   media_id INT REFERENCES media(id), adult BOOLEAN NOT NULL DEFAULT FALSE,
   read_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
--- Premium: 2 días gratis al registrarse; $69 primeros 3 meses pagados, luego $89.
+-- Premium: 1 día gratis al registrarse; $69 primeros 2 meses pagados, luego $119.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_started_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS premium_payments INT NOT NULL DEFAULT 0;
 -- Perfil como el de Facebook: portada y datos (trabajo, estudios, estado civil,
