@@ -63,13 +63,13 @@ Ver `.env.example` (solo nombres). Nunca subir valores al repo ni al chat.
 - El webhook de Stripe valida firma cuando el cuerpo llega crudo; el barrido
   y el registro de pagos evitan activaciones dobles (referencia única).
 
-## Creadoras (85/15) y Citas mundial
+## Creadoras (79/21) y Citas mundial
 - **Creadoras**: verificación 18+ con identificación + selfie (privadas, solo
   fundador), precio mensual que ella elige (mín. $89), publicaciones solo
   suscriptores con previa de 1 segundo una vez, mensajes pagados (PPV).
   Cobro solo por transferencia a la CLABE de Salvador con concepto único
   `plaza`+código (detección SPEI automática); tarjeta no (Stripe prohíbe
-  adultos). Reparto exacto: **85% creadora / 15% Salvador**. Ella pide su
+  adultos). Reparto exacto: **79% creadora / 21% Salvador** (suscripciones y mensajes pagados; fundador 100% sin comisión). Ella pide su
   pago a su CLABE y el fundador marca «Ya le pagué»; la app lleva la cuenta.
   Corte inmediato al vencer sin pago.
 - **Citas dentro de La Plaza**: todo el mundo, México al frente (español,

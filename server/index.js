@@ -62,7 +62,7 @@ const ageOf = (birth) => {
   return a;
 };
 const isPremium = (u) => !!(u && (u.is_founder || (u.premium_until && new Date(u.premium_until) > new Date())));
-const COMMISSION = 0.15; // Salvador se queda 15%; la creadora recibe 85%.
+const COMMISSION = 0.21; // Salvador se queda 21%; la creadora recibe 79%.
 const splitMoney = (gross) => { const commission = Math.round(gross * COMMISSION); return { commission, net: gross - commission }; };
 const creatorCode = () => Array.from({length:4},()=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[randomInt(32)]).join("");
 const clean = (s, max = 2000) => String(s ?? "").trim().slice(0, max);
@@ -699,12 +699,12 @@ app.post("/api/push/subscribe", requireUser, async (req, res) => {
 });
 app.get("/api/push/key", (_req, res) => res.json({ vapidPublicKey: VAPID_PUB }));
 
-// ---------- Creadoras (comisión 15% Salvador / 85% creadora) ----------
+// ---------- Creadoras (comisión 21% Salvador / 79% creadora) ----------
 const creatorView = (c, extra = {}) => ({ userId: c.user_id, name: c.name, city: c.city,
   photoMediaId: c.photo_media_id, code: c.code, price: c.price_mxn, bio: c.bio || c.user_bio || "",
   verified: c.verification_status === "approved", status: c.verification_status,
-  founder: !!c.is_founder, commissionPercent: c.is_founder ? 0 : 15,
-  creatorPercent: c.is_founder ? 100 : 85, ...extra });
+  founder: !!c.is_founder, commissionPercent: c.is_founder ? 0 : 21,
+  creatorPercent: c.is_founder ? 100 : 79, ...extra });
 async function creatorBalance(creatorId) {
   const earned = (await q("SELECT COALESCE(SUM(net_mxn),0)::int AS n FROM creator_payments WHERE creator_id=$1", [creatorId])).rows[0].n;
   const paid = (await q("SELECT COALESCE(SUM(amount_mxn),0)::int AS n FROM creator_payout_requests WHERE creator_id=$1 AND status='paid'", [creatorId])).rows[0].n;
@@ -745,7 +745,7 @@ async function confirmCreatorIntent(intent, reference) {
       [intent.message_id, intent.payer_id]);
     await notify(intent.payer_id, "creator", "Tu mensaje pagado quedó desbloqueado.");
   }
-  await notify(intent.creator_id, "creator", `Nuevo pago de $${intent.amount_mxn}: tu parte es $${net} (${creatorUser?.is_founder ? "100%, sin comisión" : "85%"}).`);
+  await notify(intent.creator_id, "creator", `Nuevo pago de $${intent.amount_mxn}: tu parte es $${net} (${creatorUser?.is_founder ? "100%, sin comisión" : "79%"}).`);
   return true;
 }
 app.get("/api/creators", requireUser, async (req, res) => {
@@ -759,7 +759,7 @@ app.get("/api/creators", requireUser, async (req, res) => {
   for (const c of rows)
     c.subscribers = (await q("SELECT COUNT(*)::int AS n FROM creator_subscriptions WHERE creator_id=$1 AND expires_at>now()", [c.user_id])).rows[0].n;
   res.json({ creators: rows.map(c => creatorView(c, { subscribed: !!c.subscribed, subUntil: c.sub_until, subscribers: c.subscribers })),
-    commissionPercent: 15, creatorPercent: 85 });
+    commissionPercent: 21, creatorPercent: 79 });
 });
 app.get("/api/creators/me", requireUser, async (req, res) => {
   await ensureFounderCreator(req.user);
@@ -838,7 +838,7 @@ app.post("/api/creators/me/payout", requireUser, async (req, res) => {
   const r = (await q(`INSERT INTO creator_payout_requests (creator_id,amount_mxn,clabe)
     VALUES ($1,$2,$3) RETURNING *`, [req.user.id, balance.available, clabe])).rows[0];
   await q("UPDATE creators SET clabe=$2 WHERE user_id=$1", [req.user.id, clabe]);
-  res.json({ ok: true, amount: r.amount_mxn, message: `Pedido tu pago de $${r.amount_mxn} (tu 85%). Salvador te lo deposita a tu CLABE.` });
+  res.json({ ok: true, amount: r.amount_mxn, message: `Pedido tu pago de $${r.amount_mxn} (tu 79%). Salvador te lo deposita a tu CLABE.` });
 });
 // Mensaje pagado (PPV): la creadora manda foto tapada; se destapa pagando.
 app.post("/api/creators/me/ppv", requireUser, async (req, res) => {
@@ -1471,7 +1471,7 @@ app.post("/api/admin/creators/:id/verify", requireUser, requireFounder, async (r
     WHERE user_id=$1 RETURNING *`, [Number(req.params.id), approve ? "approved" : "rejected"])).rows[0];
   if (!c) return res.status(404).json({ error: "Creadora no encontrada." });
   await notify(c.user_id, "creator", approve
-    ? "Tu verificación quedó aprobada. Ya puedes publicar para tus suscriptores. Tu parte: 85% de cada pago."
+    ? "Tu verificación quedó aprobada. Ya puedes publicar para tus suscriptores. Tu parte: 79% de cada pago."
     : "Tu verificación no fue aprobada. Sube de nuevo tu identificación y selfie.");
   res.json({ ok: true, status: c.verification_status });
 });
@@ -1496,7 +1496,7 @@ app.get("/api/rules", (_req, res) => res.json({ rules: [
   "Prohibido siempre: contenido de menores de edad, contenido sin consentimiento de las personas que aparecen, y cualquier contenido ilegal. Quien lo suba pierde su cuenta de inmediato y el caso se reporta a las autoridades.",
   "Reporta lo que veas ilegal o sin consentimiento con el botón Reportar. Bloquea a quien no quieras ver.",
   "Premium: 2 días gratis al registrarte (una sola vez por cuenta, sin tarjeta). Después $69 MXN al mes los primeros 3 meses y $89 al mes en adelante, por transferencia (concepto «plaza») o tarjeta con comisión incluida ($76 promo / $98 normal). Al vencer sin pago, se corta de inmediato.",
-  "Creadoras: verifican su mayoría de edad con identificación y selfie (solo las ve el fundador). Cada suscripción se reparte 85% para la creadora y 15% para La Plaza. Los pagos llegan a La Plaza por transferencia y a cada creadora se le deposita su 85% a su CLABE.",
+  "Creadoras: verifican su mayoría de edad con identificación y selfie (solo las ve el fundador). Cada suscripción y mensaje pagado se reparte 79% para la creadora y 21% para La Plaza. Los pagos llegan a La Plaza por transferencia y a cada creadora se le deposita su 79% a su CLABE.",
   "Swingers: parejas, chicas unicornio, chicos y cornudos conociéndose entre adultos. Regla de oro: todo con consentimiento de todas las partes; un «no» es no, sin discusión. Respeta los límites y reglas que cada perfil escribe.",
   "En Swingers y Citas es conocer gente, no contratar: prohibidos los servicios sexuales pagados y los anuncios de prostitución. Quien ofrezca o pida eso pierde su cuenta.",
 ] }));

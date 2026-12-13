@@ -225,7 +225,7 @@ async function feedView() {
         onchange="document.getElementById('fileName').textContent=this.files[0]?'📎 '+this.files[0].name:''">
       <div id="fileName" class="muted"></div>
       <label class="check"><input type="checkbox" id="postAdult"><span>🔞 Es contenido de adultos (va tapado: gratis ven 1 segundo una vez, Premium sin límite)</span></label>
-      <label class="check"><input type="checkbox" id="postCreator"><span>💎 Solo para mis suscriptores (${me.founder ? "fundador: recibes el 100%, sin comisión" : "creadoras verificadas: tú recibes 85%"})</span></label>
+      <label class="check"><input type="checkbox" id="postCreator"><span>💎 Solo para mis suscriptores (${me.founder ? "fundador: recibes el 100%, sin comisión" : "creadoras verificadas: tú recibes 79%"})</span></label>
       <div class="opts">
         <button class="ghost small" onclick="document.getElementById('postFile').click()">🖼️ Foto/video</button>
         <button class="ghost small" onclick="publishStory()">⏱️ Historia 24 h</button>
@@ -582,7 +582,7 @@ async function loadAdmin() {
       <button class="ghost small" onclick="resolveReport(${r.id},'hide')">Ocultar contenido</button>
       <button class="small" onclick="resolveReport(${r.id},'suspend')">Suspender cuenta</button></div></div>`).join("")
       || '<p class="muted">Sin reportes.</p>') +
-    `<h3>Creadoras: cobrado $${d.creatorTotals?.gross||0} · tu 15% $${d.creatorTotals?.commission||0} · para ellas $${d.creatorTotals?.net||0}</h3>
+    `<h3>Creadoras: cobrado $${d.creatorTotals?.gross||0} · tu 21% $${d.creatorTotals?.commission||0} · para ellas $${d.creatorTotals?.net||0}</h3>
      <h4>Verificaciones pendientes (${(d.pendingVerifications||[]).length})</h4>` +
     ((d.pendingVerifications||[]).map(c => `<div class="card"><b>${esc(c.name)}</b> ${esc(c.email)} · $${c.price_mxn}/mes
       <div class="row"><img class="post-media" src="/media/${c.id_media_id}" alt="identificación">
@@ -603,11 +603,11 @@ window.resolveReport = async (id, action) => { await api(`/api/admin/reports/${i
 
 render();
 
-// ---------- Creadoras (85% para ella, 15% La Plaza) ----------
+// ---------- Creadoras (79% para ella, 21% La Plaza) ----------
 async function creatorsView() {
   const [d, mine] = await Promise.all([api("/api/creators"), api("/api/creators/me").catch(() => ({ creator: null }))]);
   shell(`<h2>🔞 Creadoras</h2>
-    <p class="muted">Suscríbete a tu creadora favorita. Ella recibe el <b>85%</b> de cada pago; La Plaza se queda 15% (OnlyFans cobra 20%). Vista previa de 1 segundo gratis, una sola vez.</p>
+    <p class="muted">Suscríbete a tu creadora favorita. Ella recibe el <b>79%</b> de cada pago; La Plaza se queda 21%. Vista previa de 1 segundo gratis, una sola vez.</p>
     ${d.creators.map(c => `<div class="card row">${avatar(c.name, c.photoMediaId)}
       <div class="grow"><b>${esc(c.name)}</b> <span class="badge">${c.founder ? "FUNDADOR ✓" : "CREADORA ✓"}</span>
       <div class="muted">${esc(c.city)} · ${c.subscribers} suscriptores</div><div>${esc(c.bio)}</div></div>
@@ -620,7 +620,7 @@ async function creatorsView() {
 }
 function creatorApplyHtml() {
   return `<div class="card"><h2>💎 Quiero ser creadora</h2>
-    <p class="muted">Gana con tus suscriptores: recibes el <b>85%</b> de cada pago, directo a tu CLABE. Solo mayores de 18: verifica tu edad con identificación y selfie (solo las ve el fundador, nunca son públicas).</p>
+    <p class="muted">Gana con tus suscriptores: recibes el <b>79%</b> de cada pago, directo a tu CLABE. Solo mayores de 18: verifica tu edad con identificación y selfie (solo las ve el fundador, nunca son públicas).</p>
     <label class="muted">Fecha de nacimiento</label><input id="crBirth" type="date">
     <input id="crPrice" type="number" min="89" value="149" placeholder="Precio mensual (mínimo $89)">
     <input id="crBio" placeholder="Tu bio de creadora">
@@ -633,7 +633,7 @@ function creatorPanelHtml(mine) {
   const c = mine.creator, b = mine.balance;
   return `<div class="card"><h2>💎 ${c.founder ? "Mi cuenta de creador" : "Mi panel de creadora"}</h2>
     <p>Estado: <b>${c.founder ? "Activa y verificada ✓ gratis como fundador, sin comisión: recibes el 100%" : c.verified ? "Verificada ✓ ya puedes publicar para suscriptores" : "En revisión: el fundador está verificando tu edad"}</b></p>
-    <p>Suscriptores activos: <b>${mine.subscribers.length}</b> · Ganado (${c.founder ? "tu 100%" : "tu 85%"}): <b>$${b.earned}</b>${c.founder ? "" : ` ·
+    <p>Suscriptores activos: <b>${mine.subscribers.length}</b> · Ganado (${c.founder ? "tu 100%" : "tu 79%"}): <b>$${b.earned}</b>${c.founder ? "" : ` ·
     Pagado: $${b.paid} · En espera: $${b.pending} · <b>Saldo por cobrar: $${b.available}</b>`}</p>
     <input id="crPrice2" type="number" min="89" value="${c.price}" placeholder="Precio mensual">
     <input id="crBio2" value="${esc(c.bio)}" placeholder="Bio">

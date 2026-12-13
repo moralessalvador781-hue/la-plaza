@@ -120,7 +120,7 @@ const founderClaim = await (await client())("/api/founder/claim",
   { method: "POST", body: { code: process.env.FOUNDER_CLAIM_CODE || "test-founder", email: "fundador@test.mx", pin: "1234" } });
 check("fundador reclama acceso total", founderClaim.status === 200 && founderClaim.data.user.founder === true);
 
-// ---------- Creadoras 15/85 ----------
+// ---------- Creadoras 21/79 ----------
 const founder = await client();
 await founder("/api/founder/login", { method: "POST", body: { pin: "1234" } });
 const sofia = await register("sofia@test.mx", "Sofia");
@@ -159,7 +159,7 @@ check("pago confirmado activa suscripción", confirm.status === 200 && confirm.d
 fanFeed = await fan.c("/api/feed");
 check("suscriptor ve todo", fanFeed.data.posts.find(p => p.id === creatorPost.data.id)?.body === "solo suscriptores");
 const mine = await sofia.c("/api/creators/me");
-check("reparto 15/85 exacto ($200 → $170 ella)", mine.data.balance.earned === 170 && mine.data.balance.available === 170);
+check("reparto 21/79 exacto ($200 → $158 ella, $42 Salvador)", mine.data.balance.earned === 158 && mine.data.balance.available === 158);
 check("suscriptor en su panel", mine.data.subscribers.length === 1);
 // PPV
 const ppv = await sofia.c("/api/creators/me/ppv", { method: "POST",
@@ -174,17 +174,17 @@ await founder("/api/admin/intents/2/confirm", { method: "POST", body: {} });
 const chatFan2 = await fan.c(`/api/messages/${sofiaId}`);
 check("ppv destapado tras pagar", chatFan2.data.messages.find(m => m.id === ppv.data.id)?.locked === false);
 const mine2 = await sofia.c("/api/creators/me");
-check("saldo suma ppv 85% ($170+$85)", mine2.data.balance.available === 255);
+check("saldo suma ppv 79% ($158+$79)", mine2.data.balance.available === 237);
 // Pedir pago y fundador marca pagado
 const payout = await sofia.c("/api/creators/me/payout", { method: "POST", body: { clabe: "012345678901234567" } });
-check("pedir mi pago", payout.status === 200 && payout.data.amount === 255);
+check("pedir mi pago", payout.status === 200 && payout.data.amount === 237);
 const overview2 = await founder("/api/admin/overview");
-check("fundador ve total y su 15% ($300 → $45)", overview2.data.creatorTotals.gross === 300 && overview2.data.creatorTotals.commission === 45);
+check("fundador ve total y su 21% ($300 → $63)", overview2.data.creatorTotals.gross === 300 && overview2.data.creatorTotals.commission === 63);
 const reqId = overview2.data.payoutRequests[0]?.id;
 const paidMark = await founder(`/api/admin/payouts/${reqId}/paid`, { method: "POST", body: {} });
 check("ya le pagué descuenta saldo", paidMark.status === 200);
 const mine3 = await sofia.c("/api/creators/me");
-check("saldo en cero tras pagarle", mine3.data.balance.available === 0 && mine3.data.balance.paid === 255);
+check("saldo en cero tras pagarle", mine3.data.balance.available === 0 && mine3.data.balance.paid === 237);
 // Corte al vencer: barrido no vence suscripción vigente; verificar expiración vía sweep endpoint ok
 const sweepRes = await fetch(BASE + "/api/cron/sweep").then(r => r.json()).catch(() => ({}));
 check("barrido de vencimientos corre", typeof sweepRes.expiredCreatorSubs === "number");

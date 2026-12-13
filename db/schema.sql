@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS adult_previews (
   post_id INT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
   previewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, post_id));
--- Creadoras (tipo OnlyFans): comisión 15% Salvador / 85% creadora.
+-- Creadoras (tipo OnlyFans): comisión 21% Salvador / 79% creadora.
 ALTER TABLE media ADD COLUMN IF NOT EXISTS private BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS creator_id INT REFERENCES users(id) ON DELETE CASCADE;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id INT REFERENCES media(id);
