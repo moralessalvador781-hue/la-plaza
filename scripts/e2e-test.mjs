@@ -624,6 +624,10 @@ check("cliente: botón videollamada, entrante, contestar/rechazar/colgar",
   appJs9.includes("acceptVideoCall") && appJs9.includes("rejectVideoCall") &&
   appJs9.includes("hangUpCall") && appJs9.includes("RTCPeerConnection") &&
   appJs9.includes("getUserMedia") && css9.includes(".call-overlay"));
+check("cliente: cambiar cámara frontal/trasera sin cortar la llamada",
+  appJs9.includes("🔄 Cambiar cámara") && appJs9.includes("flipCallCamera") &&
+  appJs9.includes('facingMode: "user"') && appJs9.includes('"environment"') &&
+  appJs9.includes("replaceTrack"));
 
 
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);

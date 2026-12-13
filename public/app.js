@@ -494,6 +494,7 @@ function callOverlay(title, status) {
     <div class="row" style="justify-content:center;margin-top:12px">
       <button class="ghost" onclick="toggleCallMute()" id="muteBtn">🔇 Silenciar</button>
       <button class="ghost" onclick="toggleCallCam()" id="camBtn">📷 Apagar cámara</button>
+      <button class="ghost" onclick="flipCallCamera()" id="flipCamBtn">🔄 Cambiar cámara</button>
       <button style="background:#dc2626" onclick="hangUpCall()">📞 Colgar</button>
     </div></div>`;
   return el;
@@ -501,7 +502,7 @@ function callOverlay(title, status) {
 function closeCallOverlay() { document.getElementById("callOverlay")?.remove(); }
 function setCallStatus(t) { const el = document.getElementById("callStatus"); if (el) el.textContent = t; }
 async function setupPeer(callId) {
-  const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: true });
   const pc = new RTCPeerConnection(RTC_CONFIG);
   stream.getTracks().forEach(t => pc.addTrack(t, stream));
   pc.ontrack = e => { const v = document.getElementById("remoteVideo"); if (v && e.streams[0]) v.srcObject = e.streams[0]; setCallStatus("En llamada"); };
@@ -510,7 +511,7 @@ async function setupPeer(callId) {
   pc.onconnectionstatechange = () => {
     if (["disconnected", "failed", "closed"].includes(pc.connectionState) && callState) setCallStatus("Conexión perdida…");
   };
-  callState = { callId, pc, stream, answered: false };
+  callState = { callId, pc, stream, answered: false, facing: "user" };
   const lv = document.getElementById("localVideo"); if (lv) lv.srcObject = stream;
   clearInterval(callPollTimer);
   callPollTimer = setInterval(pollCallState, 1500);
@@ -550,7 +551,7 @@ window.startVideoCall = async (userId, name) => {
   try {
     // Primero se crea la llamada con una oferta temporal no: se genera la
     // oferta real y luego se registra; el id llega del servidor.
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: true });
     const pc = new RTCPeerConnection(RTC_CONFIG);
     stream.getTracks().forEach(t => pc.addTrack(t, stream));
     const lv = document.getElementById("localVideo"); if (lv) lv.srcObject = stream;
@@ -564,7 +565,7 @@ window.startVideoCall = async (userId, name) => {
       return alert(e.message);
     }
     // Reusar la conexión ya creada con la oferta enviada.
-    callState = { callId: created.callId, pc, stream, answered: false };
+    callState = { callId: created.callId, pc, stream, answered: false, facing: "user" };
     pc.ontrack = e => { const v = document.getElementById("remoteVideo"); if (v && e.streams[0]) v.srcObject = e.streams[0]; setCallStatus("En llamada"); };
     pc.onicecandidate = e => { if (e.candidate)
       api(`/api/calls/${created.callId}/ice`, { method: "POST", body: { candidate: e.candidate.toJSON() } }).catch(() => {}); };
@@ -614,6 +615,46 @@ window.toggleCallCam = () => {
   const t = callState?.stream?.getVideoTracks()[0]; if (!t) return;
   t.enabled = !t.enabled;
   const b = document.getElementById("camBtn"); if (b) b.textContent = t.enabled ? "📷 Apagar cámara" : "📷 Encender cámara";
+};
+// Alternar cámara frontal/trasera sin cortar la llamada: se pide la otra
+// cámara y se cambia la pista de video en la misma conexión
+// (replaceTrack, sin renegociar). El micrófono no se toca.
+window.flipCallCamera = async () => {
+  if (!callState || callState.flipping) return;
+  if (!navigator.mediaDevices?.getUserMedia) return alert("Tu teléfono no permite cambiar de cámara aquí.");
+  const next = callState.facing === "environment" ? "user" : "environment";
+  callState.flipping = true;
+  const btn = document.getElementById("flipCamBtn"); if (btn) btn.disabled = true;
+  try {
+    let newStream;
+    try {
+      newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: next } }, audio: false });
+    } catch {
+      // Algunos teléfonos no aceptan "exact": se pide como preferencia.
+      newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: next }, audio: false });
+    }
+    const newTrack = newStream.getVideoTracks()[0];
+    if (!newTrack) throw new Error("sin cámara");
+    // Si el teléfono devolvió la misma cámara (no tiene otra), avisar.
+    const oldTrack = callState.stream.getVideoTracks()[0];
+    const got = newTrack.getSettings?.().facingMode;
+    const sameDevice = newTrack.getSettings?.().deviceId &&
+      newTrack.getSettings().deviceId === oldTrack?.getSettings?.().deviceId;
+    if ((got && got !== next) || sameDevice) { newTrack.stop(); return alert("Este teléfono no tiene otra cámara."); }
+    newTrack.enabled = oldTrack ? oldTrack.enabled : true;
+    const sender = callState.pc.getSenders().find(s => s.track && s.track.kind === "video");
+    if (sender) await sender.replaceTrack(newTrack);
+    if (oldTrack) { callState.stream.removeTrack(oldTrack); oldTrack.stop(); }
+    callState.stream.addTrack(newTrack);
+    callState.facing = next;
+    const lv = document.getElementById("localVideo"); if (lv) lv.srcObject = callState.stream;
+    setCallStatus(next === "environment" ? "Cámara trasera" : "Cámara frontal");
+  } catch {
+    alert("No se pudo cambiar de cámara. Puede que este teléfono solo tenga una.");
+  } finally {
+    if (callState) callState.flipping = false;
+    if (btn) btn.disabled = false;
+  }
 };
 // Llamada entrante: sondeo cada 3 segundos mientras hay sesión.
 async function pollIncomingCalls() {
