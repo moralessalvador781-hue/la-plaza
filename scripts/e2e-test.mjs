@@ -119,13 +119,13 @@ check("historias de Salvador se ven para otros y video queda identificado",
   storiesForAna.data.stories.some(s => s.id === founderStory.data.id) &&
   storiesForAna.data.stories.some(s => s.id === founderVideoStory.data.id && String(s.mediaMime).startsWith("video")));
 const shortProfileVideo = await founderClient("/api/me/profile-video", { method: "POST",
-  body: { dataUrl: "data:video/mp4;base64,AAAA", durationSeconds: 29 } });
-check("video de perfil menor de 30 s rechazado", shortProfileVideo.status === 400);
+  body: { dataUrl: "data:video/mp4;base64,AAAA", durationSeconds: 1 } });
+check("video de perfil de 1 segundo aceptado", shortProfileVideo.status === 200 && shortProfileVideo.data.profileVideoDurationSeconds === 1);
 const profileVideo = await founderClient("/api/me/profile-video", { method: "POST",
-  body: { dataUrl: "data:video/mp4;base64,AAAA", durationSeconds: 75 } });
+  body: { dataUrl: "data:video/mp4;base64,AAAA", durationSeconds: 150 } });
 const founderMe = await founderClient("/api/me");
-check("video de perfil 30 s mínimo aceptado y recortado a 60",
-  profileVideo.status === 200 && profileVideo.data.profileVideoDurationSeconds === 60 &&
+check("video de perfil largo aceptado y recortado a 1:39",
+  profileVideo.status === 200 && profileVideo.data.profileVideoDurationSeconds === 99 &&
   founderMe.data.user.profileVideoMediaId === profileVideo.data.profileVideoMediaId);
 
 const report = await luis.c("/api/reports", { method: "POST",
@@ -438,7 +438,7 @@ check("interfaz familiar: buscador, pestañas con iconos y ¿Qué estás pensand
   appJs6.includes("Crear historia") && css.includes(".topbar") && css.includes(".tabs") &&
   css.includes(".profile-photo") && css.includes(".cover"));
 check("perfil completo en cliente: portada, datos, fotos, amigos e información",
-  appJs6.includes("Editar foto de portada") && appJs6.includes("Estado civil") &&
+  appJs6.includes("Foto de portada") && appJs6.includes("Video de portada") && appJs6.includes("Estado civil") &&
   appJs6.includes("Cumpleaños (solo día y mes, sin año)") &&
   appJs6.includes("Publicaciones") && appJs6.includes("Información") &&
   appJs6.includes("Agregar amigo"));
@@ -450,9 +450,92 @@ check("historias: subir directo, ver en grande y aro en foto de perfil",
   appJs6.includes("openStory") && appJs6.includes("openStoryByAuthor") &&
   css.includes(".avatar.has-story") && css.includes(".profile-photo.has-story") &&
   css.includes(".story-viewer"));
-check("video de perfil 30 s mínimo, bucle sin sonido y recorte a 60",
-  appJs6.includes("30 segundos como mínimo") && appJs6.includes("uploadProfileVideo") &&
-  appJs6.includes("autoplay muted loop") && appJs6.includes("currentTime>=60"));
+check("video de perfil de 1 segundo a 1:39, bucle sin sonido",
+  appJs6.includes("de 1 segundo a 1:39") && appJs6.includes("uploadProfileVideo") &&
+  appJs6.includes("autoplay muted loop") && appJs6.includes("currentTime>=99"));
+
+// ---------- La Colonia Hot DENTRO de La Plaza: gratis, noticias de amigos ----------
+const col1 = await register("colonia1@test.mx", "Colonia Uno");
+check("bienvenida: usuario nuevo marcado isNew (agregar a todos)", col1.r2.data.isNew === true);
+const col2 = await register("colonia2@test.mx", "Colonia Dos");
+const addAll = await col1.c("/api/friends/add-all", { method: "POST", body: {} });
+check("agregar a todos los registrados de una vez", addAll.status === 200 && addAll.data.sent >= 2);
+const addAll2 = await col1.c("/api/friends/add-all", { method: "POST", body: {} });
+check("agregar a todos no duplica", addAll2.data.sent === 0);
+await col2.c(`/api/friends/${col1.r2.data.user.id}/accept`, { method: "POST", body: {} });
+const colPost = await col2.c("/api/posts", { method: "POST",
+  body: { body: "Noticia de la colonia", colonia: true, adult: true, creatorOnly: true } });
+check("publicar en La Colonia Hot (gratis, nunca adultos ni de suscriptores)", colPost.status === 200);
+const colFeed = await col1.c("/api/feed?section=colonia&scope=friends");
+const colSeen = colFeed.data.posts.find(p => p.id === colPost.data.id);
+check("noticias: publicación del amigo visible completa sin Premium",
+  !!colSeen && colSeen.body === "Noticia de la colonia" && colSeen.colonia === true &&
+  colSeen.adult === false && colSeen.covered === false && !colSeen.creatorId);
+const plazaFeed2 = await col1.c("/api/feed");
+check("la publicación de la colonia no se mezcla en el muro de La Plaza",
+  !plazaFeed2.data.posts.some(p => p.id === colPost.data.id));
+const colFeedPublic = await col1.c("/api/feed?section=colonia&scope=public");
+check("toda la colonia: muro público gratis", colFeedPublic.data.posts.some(p => p.id === colPost.data.id));
+const colStory = await col2.c("/api/stories", { method: "POST",
+  body: { body: "Historia colonia", colonia: true, adult: true } });
+const colStories = await col1.c("/api/stories?section=colonia");
+check("historias de la colonia visibles y sin adultos",
+  colStories.data.stories.some(s => s.id === colStory.data.id && s.adult === false && s.covered === false));
+const plazaStories = await col1.c("/api/stories");
+check("historia de la colonia no se mezcla en La Plaza",
+  !plazaStories.data.stories.some(s => s.id === colStory.data.id));
+// Grupos, mensajes y avisos compartidos dentro de la misma app
+const colGroup = await col1.c("/api/groups", { method: "POST", body: { name: "Vecinos Hot", description: "grupo colonia" } });
+await col2.c(`/api/groups/${colGroup.data.id}/join`, { method: "POST", body: {} });
+const colGroupPost = await col2.c("/api/posts", { method: "POST",
+  body: { body: "Hola grupo colonia", colonia: true, groupId: colGroup.data.id } });
+const colGroupFeed = await col1.c(`/api/feed?section=colonia&groupId=${colGroup.data.id}`);
+check("grupos en La Colonia Hot", colGroupFeed.data.posts.some(p => p.id === colGroupPost.data.id));
+await col1.c(`/api/messages/${col2.r2.data.user.id}`, { method: "POST", body: { body: "Hola vecino" } });
+const colMsgs = await col2.c(`/api/messages/${col1.r2.data.user.id}`);
+check("mensajes entre amigos", colMsgs.data.messages.some(m => m.body === "Hola vecino"));
+const colAlerts = await col2.c("/api/notifications");
+check("avisos (solicitud de amistad y mensaje)", colAlerts.data.notifications.length >= 1);
+check("aviso de mensaje nuevo", colAlerts.data.notifications.some(n => n.kind === "message"));
+const col1Alerts = await col1.c("/api/notifications");
+check("aviso de publicación nueva del amigo en La Colonia Hot",
+  col1Alerts.data.notifications.some(n => n.kind === "post" && n.body.includes("Colonia Dos") && n.body.includes("La Colonia Hot")));
+check("aviso de historia nueva", col1Alerts.data.notifications.some(n => n.kind === "story"));
+const col1Me = await col1.c("/api/me");
+check("contador de avisos sin leer para la pestaña Avisos", col1Me.data.user.unreadNotifications >= 1);
+// Gente cercana
+await col1.c("/api/me/location", { method: "POST", body: { lat: 21.1619, lng: -86.8515 } });
+await col2.c("/api/me/location", { method: "POST", body: { lat: 21.1621, lng: -86.8517 } });
+const nearby = await col1.c("/api/people?nearby=1");
+const nearUser = nearby.data.people.find(u => u.id === col2.r2.data.user.id);
+check("gente cercana con distancia y GPS redondeado", nearby.data.hasLocation === true &&
+  nearUser && nearUser.distanceKm != null && nearUser.distanceKm < 5);
+// Video de perfil corto (1 s) y portada amplia con video ajustable
+const mp4 = "data:video/mp4;base64," + Buffer.from("video-falso").toString("base64");
+const shortPv = await col1.c("/api/me/profile-video", { method: "POST", body: { dataUrl: mp4, durationSeconds: 1 } });
+check("video de perfil de 1 segundo aceptado", shortPv.status === 200 && shortPv.data.profileVideoDurationSeconds === 1);
+const longPv = await col1.c("/api/me/profile-video", { method: "POST", body: { dataUrl: mp4, durationSeconds: 150 } });
+check("video de perfil recortado a 1:39", longPv.status === 200 && longPv.data.profileVideoDurationSeconds === 99);
+const coverVid = await col1.c("/api/me/cover-video", { method: "POST",
+  body: { dataUrl: mp4, durationSeconds: 45, coverPosX: 20, coverPosY: 80, coverZoom: 2 } });
+check("video de portada con encuadre según la toma", coverVid.status === 200 &&
+  coverVid.data.coverPosX === 20 && coverVid.data.coverPosY === 80 && coverVid.data.coverZoom === 2);
+const coverPos = await col1.c("/api/me/cover-position", { method: "POST",
+  body: { coverPosX: 150, coverPosY: -5, coverZoom: 9 } });
+check("encuadre de portada con límites seguros", coverPos.data.coverPosX === 100 &&
+  coverPos.data.coverPosY === 0 && coverPos.data.coverZoom === 3);
+const colProfile = await col2.c(`/api/profile/${col1.r2.data.user.id}`);
+check("perfil trae video de portada, encuadre y video de perfil",
+  colProfile.data.user.coverVideoMediaId === coverVid.data.coverVideoMediaId &&
+  colProfile.data.user.coverZoom === 3 && !!colProfile.data.user.profileVideoMediaId);
+const appJs7 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+const css7 = await fetch(BASE + "/styles.css").then(r => r.text()).catch(() => "");
+check("sección 🔥 La Colonia Hot dentro de La Plaza: noticias, gratis, agregar a todos",
+  appJs7.includes("La Colonia Hot") && appJs7.includes("Noticias de mis amigos") &&
+  appJs7.includes("100% gratis") && appJs7.includes("addAllFriends") &&
+  appJs7.includes("welcomeView") && appJs7.includes("Ajusta tu portada") &&
+  css7.includes("clamp(280px,46vw,400px)") && css7.includes(".cover-editor"));
+
 
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);

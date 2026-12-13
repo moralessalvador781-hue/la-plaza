@@ -73,7 +73,10 @@ const pubUser = (u) => {
   return { id: u.id, name: u.name, city: u.city, bio: u.bio, photoMediaId: u.photo_media_id,
     profileVideoMediaId: u.profile_video_media_id || null,
     profileVideoDurationSeconds: u.profile_video_duration_seconds || null,
-    coverMediaId: u.cover_media_id || null, work: u.work || "", studies: u.studies || "",
+    coverMediaId: u.cover_media_id || null, coverVideoMediaId: u.cover_video_media_id || null,
+    coverVideoDurationSeconds: u.cover_video_duration_seconds || null,
+    coverPosX: u.cover_pos_x ?? 50, coverPosY: u.cover_pos_y ?? 50, coverZoom: u.cover_zoom ?? 1,
+    work: u.work || "", studies: u.studies || "",
     relationship: u.relationship || "",
     birthdayDay: u.birthday_day ?? (birth ? birth.getUTCDate() : null),
     birthdayMonth: u.birthday_month ?? (birth ? birth.getUTCMonth() + 1 : null),
@@ -129,6 +132,34 @@ async function notify(userId, kind, body, link = "") {
   for (const s of subs) {
     try { await webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify({ title: "La Plaza", body, link })); }
     catch { await q("DELETE FROM push_subscriptions WHERE id=$1", [s.id]); }
+  }
+}
+
+// Avisos de publicaciones e historias nuevas: a amigos (y miembros del
+// grupo o suscriptores si aplica), dentro de la app y push si hay llaves
+// VAPID. Sin filtrar contenido: solo quién publicó y dónde.
+async function notifyNewContent(author, { colonia = false, groupId = null, creatorOnly = false, story = false } = {}) {
+  const blocked = await blockedIds(author.id);
+  let rows;
+  if (creatorOnly) {
+    rows = (await q(`SELECT subscriber_id AS id FROM creator_subscriptions
+      WHERE creator_id=$1 AND expires_at>now()`, [author.id])).rows;
+  } else if (groupId) {
+    rows = (await q("SELECT user_id AS id FROM group_members WHERE group_id=$1", [groupId])).rows;
+  } else {
+    rows = (await q(`SELECT CASE WHEN requester_id=$1 THEN addressee_id ELSE requester_id END AS id
+      FROM friendships WHERE status='accepted' AND (requester_id=$1 OR addressee_id=$1)`,
+      [author.id])).rows;
+  }
+  const where = groupId ? "en un grupo" : colonia ? "en La Colonia Hot 🔥" : "en La Plaza";
+  const body = story ? `${author.name} subió una historia nueva ${where}.`
+    : creatorOnly ? `${author.name} publicó contenido nuevo para sus suscriptores.`
+    : `${author.name} hizo una publicación nueva ${where}.`;
+  const seen = new Set();
+  for (const r of rows) {
+    if (r.id === author.id || blocked.includes(r.id) || seen.has(r.id)) continue;
+    seen.add(r.id);
+    await notify(r.id, story ? "story" : "post", body, colonia ? "colonia" : "feed");
   }
 }
 
@@ -191,6 +222,7 @@ app.post("/api/auth/verify", async (req, res) => {
   const row = r.rows[0];
   if (!row || !verifySecret(code, row.code_hash)) return res.status(400).json({ error: "Código incorrecto o vencido." });
   let user = (await q("SELECT * FROM users WHERE email=$1", [email])).rows[0];
+  const isNew = !user;
   if (!user) {
     // Registro nuevo: fecha de nacimiento y reglas, obligatorias.
     const birth = clean(req.body.birthDate, 10);
@@ -208,7 +240,7 @@ app.post("/api/auth/verify", async (req, res) => {
   await q("UPDATE login_codes SET used=TRUE WHERE id=$1", [row.id]);
   await ensureFounderCreator(user);
   const token = await startSession(res, user.id, user.is_founder ? 3650 : 90);
-  res.json({ ok: true, token, user: pubUser(user) });
+  res.json({ ok: true, token, user: pubUser(user), isNew });
 });
 app.post("/api/auth/logout", requireUser, async (req, res) => {
   const m = (req.headers.cookie || "").match(/plaza_session=([a-f0-9]+)/) ||
@@ -217,7 +249,9 @@ app.post("/api/auth/logout", requireUser, async (req, res) => {
   res.setHeader("Set-Cookie", "plaza_session=; HttpOnly; Path=/; Max-Age=0");
   res.json({ ok: true });
 });
-app.get("/api/me", requireUser, async (req, res) => { await ensureFounderCreator(req.user); res.json({ user: pubUser(req.user),
+app.get("/api/me", requireUser, async (req, res) => { await ensureFounderCreator(req.user);
+  const unread = (await q("SELECT COUNT(*)::int AS n FROM notifications WHERE user_id=$1 AND read_at IS NULL", [req.user.id])).rows[0].n;
+  res.json({ user: { ...pubUser(req.user), unreadNotifications: unread },
   ...priceFor(req.user), priceLater: PRICE, priceText: PRICE_TEXT, trialDays: TRIAL_DAYS, concept: CONCEPT }); });
 app.post("/api/me", requireUser, async (req, res) => {
   const cur = req.user;
@@ -339,16 +373,16 @@ app.post("/api/me/photo", requireUser, async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-// Foto de perfil en movimiento: video de 30 segundos mínimo; si dura
-// más, se reproduce recortado a los primeros 60 segundos. El teléfono
+// Foto de perfil en movimiento: video de 1 segundo a 1:39; si dura
+// más, se reproduce recortado a 1:39. El teléfono
 // mide la duración antes de subir; el servidor vuelve a validar duración,
 // tipo y peso para que no frene la app.
 app.post("/api/me/profile-video", requireUser, async (req, res) => {
   try {
     const duration = Number(req.body.durationSeconds);
-    if (!Number.isFinite(duration) || duration < 30)
-      return res.status(400).json({ error: "El video de perfil debe durar 30 segundos como mínimo." });
-    const effectiveDuration = Math.min(duration, 60);
+    if (!Number.isFinite(duration) || duration <= 0)
+      return res.status(400).json({ error: "No se pudo leer la duración del video de perfil." });
+    const effectiveDuration = Math.min(duration, 99);
     const match = String(req.body.dataUrl || "").match(/^data:(video\/[\w.+;-]+);base64,([A-Za-z0-9+/=]+)$/);
     if (!match) return res.status(400).json({ error: "Sube un video válido para tu perfil." });
     const bytes = Buffer.from(match[2], "base64").length;
@@ -366,14 +400,54 @@ app.delete("/api/me/profile-video", requireUser, async (req, res) => {
   res.json({ ok: true });
 });
 
+// Encuadre de portada según la toma: x/y en % y zoom, con límites seguros.
+const coverFrame = (b) => {
+  const clamp = (v, lo, hi, def) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def; };
+  return { x: clamp(b?.coverPosX, 0, 100, 50), y: clamp(b?.coverPosY, 0, 100, 50),
+    zoom: clamp(b?.coverZoom, 1, 3, 1) };
+};
 app.post("/api/me/cover", requireUser, async (req, res) => {
   try {
     if (!String(req.body.dataUrl || "").startsWith("data:image/"))
-      return res.status(400).json({ error: "La portada debe ser una imagen." });
+      return res.status(400).json({ error: "La foto de portada debe ser una imagen. Para video usa «Video de portada»." });
     const id = await saveMedia(req.user.id, req.body.dataUrl, false);
-    await q("UPDATE users SET cover_media_id=$2 WHERE id=$1", [req.user.id, id]);
-    res.json({ ok: true, coverMediaId: id });
+    const f = coverFrame(req.body);
+    await q("UPDATE users SET cover_media_id=$2, cover_pos_x=$3, cover_pos_y=$4, cover_zoom=$5 WHERE id=$1",
+      [req.user.id, id, f.x, f.y, f.zoom]);
+    res.json({ ok: true, coverMediaId: id, coverPosX: f.x, coverPosY: f.y, coverZoom: f.zoom });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Portada en movimiento: video de 1 segundo a 1:39, en bucle sin sonido.
+app.post("/api/me/cover-video", requireUser, async (req, res) => {
+  try {
+    const duration = Number(req.body.durationSeconds);
+    if (!Number.isFinite(duration) || duration <= 0)
+      return res.status(400).json({ error: "No se pudo leer la duración del video de portada." });
+    const match = String(req.body.dataUrl || "").match(/^data:(video\/[\w.+;-]+);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) return res.status(400).json({ error: "Sube un video válido para tu portada." });
+    const bytes = Buffer.from(match[2], "base64").length;
+    if (bytes > 50 * 1024 * 1024)
+      return res.status(400).json({ error: "El video de portada pasa de 50 MB. Elige uno de menor calidad." });
+    const id = await saveMedia(req.user.id, req.body.dataUrl, false);
+    const f = coverFrame(req.body);
+    await q(`UPDATE users SET cover_video_media_id=$2, cover_video_duration_seconds=$3,
+      cover_pos_x=$4, cover_pos_y=$5, cover_zoom=$6 WHERE id=$1`,
+      [req.user.id, id, Math.min(duration, 99), f.x, f.y, f.zoom]);
+    res.json({ ok: true, coverVideoMediaId: id, coverVideoDurationSeconds: Math.min(duration, 99),
+      coverPosX: f.x, coverPosY: f.y, coverZoom: f.zoom });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// Solo ajustar el encuadre de la portada actual, sin subir archivo nuevo.
+app.post("/api/me/cover-position", requireUser, async (req, res) => {
+  const f = coverFrame(req.body);
+  await q("UPDATE users SET cover_pos_x=$2, cover_pos_y=$3, cover_zoom=$4 WHERE id=$1",
+    [req.user.id, f.x, f.y, f.zoom]);
+  res.json({ ok: true, coverPosX: f.x, coverPosY: f.y, coverZoom: f.zoom });
+});
+app.delete("/api/me/cover-video", requireUser, async (req, res) => {
+  await q(`UPDATE users SET cover_video_media_id=NULL,
+    cover_video_duration_seconds=NULL WHERE id=$1`, [req.user.id]);
+  res.json({ ok: true });
 });
 
 // Perfil de una persona, como el de Facebook: portada, foto grande, datos,
@@ -448,7 +522,7 @@ function postView(p, viewer) {
     authorPremium: p.author_premium_until && new Date(p.author_premium_until) > new Date(),
     groupId: p.group_id, groupName: p.group_name, body: canSee ? p.body : "",
     mediaId: canSee ? p.media_id : null, mediaMime: p.media_mime, adult, covered: adult && !canSee,
-    sharedPostId: p.shared_post_id, creatorId: p.creator_id || null, creatorCode: p.creator_code || null, creatorPrice: p.creator_price || null, subscribed: !!p.subscribed, previewUsed: !!p.preview_used, likes: Number(p.likes || 0), comments: Number(p.comments || 0),
+    colonia: !!p.colonia, sharedPostId: p.shared_post_id, creatorId: p.creator_id || null, creatorCode: p.creator_code || null, creatorPrice: p.creator_price || null, subscribed: !!p.subscribed, previewUsed: !!p.preview_used, likes: Number(p.likes || 0), comments: Number(p.comments || 0),
     likedByMe: !!p.liked_by_me, createdAt: p.created_at };
 }
 const POST_SQL = `SELECT p.*, u.name AS author_name, u.photo_media_id AS author_photo, u.profile_video_media_id AS author_profile_video,
@@ -472,6 +546,9 @@ app.get("/api/feed", requireUser, async (req, res) => {
       FROM friendships WHERE status='accepted' AND (requester_id=$1 OR addressee_id=$1)))`;
   }
   if (req.query.groupId) { params.push(Number(req.query.groupId)); sql += ` AND p.group_id=$${params.length}`; }
+  else if (req.query.section === "colonia")
+    sql += " AND p.colonia=TRUE AND p.adult=FALSE AND p.creator_id IS NULL";
+  else sql += " AND COALESCE(p.colonia,FALSE)=FALSE";
   sql += " ORDER BY p.created_at DESC LIMIT 50";
   const rows = (await q(sql, params)).rows;
   for (const p of rows) {
@@ -516,8 +593,9 @@ app.post("/api/posts/:id/preview", requireUser, async (req, res) => {
 app.post("/api/posts", requireUser, async (req, res) => {
   try {
     const body = clean(req.body.body, 2000);
-    const creatorOnly = req.body.creatorOnly === true;
-    const adult = creatorOnly || req.body.adult === true;
+    const colonia = req.body.colonia === true;
+    const creatorOnly = !colonia && req.body.creatorOnly === true;
+    const adult = !colonia && (creatorOnly || req.body.adult === true);
     if (creatorOnly) {
       const cr = (await q("SELECT * FROM creators WHERE user_id=$1", [req.user.id])).rows[0];
       if (!cr || cr.verification_status !== "approved")
@@ -531,9 +609,10 @@ app.post("/api/posts", requireUser, async (req, res) => {
     let mediaId = null;
     if (req.body.dataUrl) mediaId = await saveMedia(req.user.id, req.body.dataUrl, adult);
     if (!body && !mediaId) return res.status(400).json({ error: "Escribe algo o sube una foto o video." });
-    const p = (await q(`INSERT INTO posts (author_id,group_id,body,media_id,adult,creator_id)
-      VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-      [req.user.id, groupId, body, mediaId, adult, creatorOnly ? req.user.id : null])).rows[0];
+    const p = (await q(`INSERT INTO posts (author_id,group_id,body,media_id,adult,creator_id,colonia)
+      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      [req.user.id, groupId, body, mediaId, adult, creatorOnly ? req.user.id : null, colonia])).rows[0];
+    await notifyNewContent(req.user, { colonia, groupId, creatorOnly });
     res.json({ ok: true, id: p.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -570,9 +649,10 @@ app.post("/api/posts/:id/share", requireUser, async (req, res) => {
   const id = Number(req.params.id);
   const post = (await q("SELECT * FROM posts WHERE id=$1 AND hidden=FALSE", [id])).rows[0];
   if (!post) return res.status(404).json({ error: "Publicación no encontrada." });
-  const p = (await q(`INSERT INTO posts (author_id,body,media_id,adult,shared_post_id)
-    VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-    [req.user.id, clean(req.body.body, 500) || "Compartió una publicación", post.media_id, post.adult, id])).rows[0];
+  const p = (await q(`INSERT INTO posts (author_id,body,media_id,adult,shared_post_id,colonia)
+    VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+    [req.user.id, clean(req.body.body, 500) || "Compartió una publicación", post.media_id, post.adult, id, !!post.colonia])).rows[0];
+  await notifyNewContent(req.user, { colonia: !!post.colonia });
   res.json({ ok: true, id: p.id });
 });
 app.delete("/api/posts/:id", requireUser, async (req, res) => {
@@ -589,6 +669,7 @@ app.get("/api/stories", requireUser, async (req, res) => {
     JOIN users u ON u.id=s.author_id LEFT JOIN media m ON m.id=s.media_id
     WHERE s.created_at > now()-interval '24 hours' AND u.suspended=FALSE
       AND s.author_id NOT IN ${notIn(blocked)}
+      AND ${req.query.section === "colonia" ? "s.colonia=TRUE AND s.adult=FALSE" : "COALESCE(s.colonia,FALSE)=FALSE"}
     ORDER BY (s.author_id=$1) DESC, s.created_at DESC LIMIT 100`, [req.user.id])).rows;
   res.json({ stories: rows.map(s => {
     const canSee = !s.adult || isPremium(req.user) || s.author_id === req.user.id;
@@ -601,13 +682,15 @@ app.get("/api/stories", requireUser, async (req, res) => {
 });
 app.post("/api/stories", requireUser, async (req, res) => {
   try {
-    const adult = req.body.adult === true;
+    const colonia = req.body.colonia === true;
+    const adult = !colonia && req.body.adult === true;
     let mediaId = null;
     if (req.body.dataUrl) mediaId = await saveMedia(req.user.id, req.body.dataUrl, adult);
     const body = clean(req.body.body, 300);
     if (!body && !mediaId) return res.status(400).json({ error: "Escribe algo o sube una foto." });
-    const s = (await q("INSERT INTO stories (author_id,media_id,body,adult) VALUES ($1,$2,$3,$4) RETURNING id",
-      [req.user.id, mediaId, body, adult])).rows[0];
+    const s = (await q("INSERT INTO stories (author_id,media_id,body,adult,colonia) VALUES ($1,$2,$3,$4,$5) RETURNING id",
+      [req.user.id, mediaId, body, adult, colonia])).rows[0];
+    await notifyNewContent(req.user, { colonia, story: true });
     res.json({ ok: true, id: s.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -623,7 +706,48 @@ app.get("/api/people", requireUser, async (req, res) => {
     LEFT JOIN friendships fr ON fr.status='pending' AND fr.requester_id=u.id AND fr.addressee_id=$1
     WHERE u.id<>$1 AND u.suspended=FALSE AND u.id NOT IN ${notIn(blocked)}
     ORDER BY u.created_at DESC LIMIT 100`, [req.user.id])).rows;
-  res.json({ people: rows.map(u => ({ ...pubUser(u), isFriend: !!u.is_friend, sent: !!u.sent, received: !!u.received })) });
+  const meRow = (await q("SELECT lat,lng FROM users WHERE id=$1", [req.user.id])).rows[0];
+  const people = rows.map(u => ({ ...pubUser(u), isFriend: !!u.is_friend, sent: !!u.sent, received: !!u.received,
+    distanceKm: (meRow?.lat != null && u.lat != null)
+      ? coloniaDistanceKm(meRow.lat, meRow.lng, u.lat, u.lng) : null }));
+  if (req.query.nearby === "1")
+    people.sort((a, b) => (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9));
+  res.json({ people, hasLocation: meRow?.lat != null });
+});
+// Gente cercana en La Colonia Hot: GPS opcional, redondeado a ~1 km.
+const coloniaRound = (v) => Math.round(Number(v) * 100) / 100;
+const coloniaDistanceKm = (aLat, aLng, bLat, bLng) => {
+  const R = 6371, rad = d => d * Math.PI / 180;
+  const dLat = rad(bLat - aLat), dLng = rad(bLng - aLng);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(dLng / 2) ** 2;
+  return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 10) / 10;
+};
+app.post("/api/me/location", requireUser, async (req, res) => {
+  const lat = Number(req.body.lat), lng = Number(req.body.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180)
+    return res.status(400).json({ error: "Ubicación no válida." });
+  await q("UPDATE users SET lat=$2, lng=$3, location_updated_at=now() WHERE id=$1",
+    [req.user.id, coloniaRound(lat), coloniaRound(lng)]);
+  res.json({ ok: true });
+});
+// Bienvenida de La Colonia Hot: agregar a TODOS los ya registrados,
+// sin importar de dónde sean, con un solo botón. Sin duplicar.
+app.post("/api/friends/add-all", requireUser, async (req, res) => {
+  const blocked = await blockedIds(req.user.id);
+  const rows = (await q(`SELECT id FROM users WHERE id<>$1 AND suspended=FALSE
+    AND id NOT IN ${notIn(blocked)}`, [req.user.id])).rows;
+  let sent = 0;
+  for (const r of rows) {
+    const existing = await q(`SELECT 1 FROM friendships WHERE
+      (requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND addressee_id=$1)`,
+      [req.user.id, r.id]);
+    if (existing.rows.length) continue;
+    await q("INSERT INTO friendships (requester_id,addressee_id) VALUES ($1,$2) ON CONFLICT DO NOTHING",
+      [req.user.id, r.id]);
+    await notify(r.id, "friend", `${req.user.name} te envió una solicitud de amistad.`);
+    sent++;
+  }
+  res.json({ ok: true, sent, total: rows.length });
 });
 app.post("/api/friends/:id/request", requireUser, async (req, res) => {
   const id = Number(req.params.id);
@@ -705,7 +829,7 @@ app.post("/api/messages/:id", requireUser, async (req, res) => {
 // ---------- Notificaciones, reportes, bloqueos ----------
 app.get("/api/notifications", requireUser, async (req, res) => {
   const rows = (await q("SELECT * FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50", [req.user.id])).rows;
-  res.json({ notifications: rows.map(n => ({ id: n.id, kind: n.kind, body: n.body, read: !!n.read_at, createdAt: n.created_at })) });
+  res.json({ unread: rows.filter(n => !n.read_at).length, notifications: rows.map(n => ({ id: n.id, kind: n.kind, body: n.body, read: !!n.read_at, createdAt: n.created_at })) });
 });
 app.post("/api/notifications/read", requireUser, async (req, res) => {
   await q("UPDATE notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL", [req.user.id]);

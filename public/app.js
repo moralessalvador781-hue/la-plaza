@@ -1,6 +1,7 @@
 const app = document.getElementById("app");
 let me = null, view = "feed", lastPosts = {}, scope = "public", chatWith = null, groupOpen = null;
 let profileId = null, profileTab = "posts", searchTerm = "", lastStories = [];
+let feedSection = "plaza", coloniaScope = "friends", nearbyOnly = false;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 // Sesión guardada en el teléfono: token en localStorage + cookie de 90 días
 // (fundador ~10 años). Al registrarse entra directo y no se cierra al volver.
@@ -19,7 +20,7 @@ const hasActiveStory = authorId => !!authorId && lastStories.some(st => st.autho
 const avatar = (name, photo, authorId = null, profileVideo = null) => {
   const active = hasActiveStory(authorId);
   const media = profileVideo
-    ? `<video src="/media/${profileVideo}" ${photo ? `poster="/media/${photo}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=60){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata" aria-label="Foto de perfil en movimiento"></video>`
+    ? `<video src="/media/${profileVideo}" ${photo ? `poster="/media/${photo}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata" aria-label="Foto de perfil en movimiento"></video>`
     : photo ? `<img src="/media/${photo}" alt="">` : esc((name || "?")[0].toUpperCase());
   return `<div class="avatar${active ? " has-story" : ""}"${active ? ` title="Ver historia" onclick="openStoryByAuthor(event,${authorId})"` : ""}>${media}</div>`;
 };
@@ -86,7 +87,7 @@ window.installApp = async () => {
        <b>3.</b> Toca <b>Agregar</b> y listo: La Plaza queda con su icono en tu teléfono.</p>`
     : `<p style="text-align:left">Toca el menú <b>⋮</b> de tu navegador y elige <b>«Instalar app»</b> o <b>«Agregar a pantalla de inicio»</b>. Queda con su icono en tu teléfono.</p>`;
 };
-const TABS = [["feed","🏠","Muro"],["dating","💘","Citas"],["swing","🔥","Swingers"],
+const TABS = [["feed","🏠","Muro"],["colonia","🔥","La Colonia Hot"],["dating","💘","Citas"],["swing","🍍","Swingers"],
   ["creators","🔞","Creadoras"],["people","👥","Gente"],["groups","🧑‍🤝‍🧑","Grupos"],
   ["messages","💬","Mensajes"],["alerts","🔔","Avisos"],["profile","👤","Perfil"]];
 function shell(inner) {
@@ -100,7 +101,7 @@ function shell(inner) {
         : `<div class="grow"></div><div class="muted">Solo 18+</div>`}
     </div>
     ${me ? `<nav class="tabs">${TABS.map(([v,ico,l]) =>
-      `<button class="${view===v?"on":""}" onclick="go('${v}')"><span class="ico">${ico}</span>${l}</button>`).join("")}</nav>` : ""}
+      `<button class="${view===v?"on":""}" onclick="go('${v}')"><span class="ico">${ico}</span>${l}${v === "alerts" && me.unreadNotifications ? ` <span class="badge">${me.unreadNotifications}</span>` : ""}</button>`).join("")}</nav>` : ""}
     <div class="wrap">${inner}</div>`;
 }
 window.go = v => { view = v; chatWith = null; groupOpen = null; datingChat = null; swingChat = null;
@@ -112,7 +113,7 @@ window.doSearch = term => { searchTerm = term.trim(); view = "search"; render();
 async function render() {
   try { if (!me) me = (await api("/api/me")).user; } catch { me = null; }
   if (!me) return loginView();
-  ({ feed: feedView, dating: datingView, swing: swingView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
+  ({ feed: feedView, colonia: coloniaView, welcome: welcomeView, dating: datingView, swing: swingView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
      alerts: alertsView, profile: profileView, search: searchView }[view] || feedView)();
 }
 
@@ -121,6 +122,7 @@ function loginView(msg = "") {
   shell(`<h1>La Plaza</h1><p>La red social de los adultos. Publica, haz amigos, únete a grupos y chatea.
     Sin la censura de las demás: el contenido de adultos va marcado y tapado; lo ves 1 segundo gratis y con Premium sin límite.</p>
     <p><b>🎁 2 días gratis de Premium al registrarte</b>, sin tarjeta. Después, $69 al mes los primeros 3 meses y $89 en adelante.</p>
+    <p><b>🔥 La Colonia Hot va dentro de La Plaza y es 100% gratis:</b> noticias de tus amigos, historias, grupos, mensajes y avisos, sin pagar nada.</p>
     <p class="muted">Solo mayores de 18 años · <a href="#" onclick="rulesView();return false">Reglas</a></p>
     ${msg ? `<div class="error">${esc(msg)}</div>` : ""}
     <div class="card"><h2>Entrar o registrarte</h2>
@@ -156,7 +158,7 @@ window.verify = async () => {
       email: document.getElementById("email").value, code: document.getElementById("code").value,
       name: document.getElementById("name").value, city: document.getElementById("city").value,
       birthDate: document.getElementById("birth").value, acceptRules: document.getElementById("rules").checked } });
-    saveToken(d.token); me = d.user; view = "feed"; render();
+    saveToken(d.token); me = d.user; view = d.isNew ? "welcome" : "feed"; render();
   } catch (e) { alert(e.message); }
 };
 window.founderView = () => shell(`<h2>Fundador</h2><div class="card">
@@ -171,7 +173,39 @@ window.founderLogin = async () => { try { const d = await api("/api/founder/logi
 window.founderClaim = async () => { try { const d = await api("/api/founder/claim", { method: "POST", body: {
   code: document.getElementById("fcode").value, email: document.getElementById("femail").value, pin: document.getElementById("fpin").value } }); saveToken(d.token); me = d.user; render(); } catch (e) { alert(e.message); } };
 
-// ---------- Muro ----------
+
+// ---------- Bienvenida La Colonia Hot: agrega a todos los ya registrados ----------
+async function welcomeView() {
+  const d = await api("/api/people").catch(() => ({ people: [] }));
+  const pending = d.people.filter(u => !u.isFriend && !u.sent && !u.received);
+  shell(`<h1>¡Bienvenido a La Colonia Hot, ${esc(me.name.split(" ")[0])}! 🎉</h1>
+    <p>Ya hay <b>${d.people.length}</b> vecino${d.people.length === 1 ? "" : "s"} registrado${d.people.length === 1 ? "" : "s"} en La Plaza.
+    Agrégalos a todos como amigos, sin importar de dónde sean, y tus noticias se llenan solas. Es 100% gratis.</p>
+    ${pending.length ? `<button style="width:100%" onclick="addAllFriends()">➕ Agregar a todos (${pending.length})</button>` : ""}
+    <div style="margin-top:12px">` +
+    (d.people.map(u => `<div class="card person">
+      <div onclick="openProfile(${u.id})" style="cursor:pointer">${avatar(u.name, u.photoMediaId, u.id, u.profileVideoMediaId)}</div>
+      <div class="grow"><b onclick="openProfile(${u.id})" style="cursor:pointer">${esc(u.name)}</b>
+      ${u.founder ? '<span class="badge">FUNDADOR</span>' : u.premium ? '<span class="badge">PREMIUM</span>' : ""}
+      <div class="muted">${esc(u.city)} ${esc(u.bio)}</div></div>
+      ${u.isFriend ? `<span class="muted">✓ Amigos</span>`
+        : u.received ? `<button class="small" onclick="acceptFriendWelcome(${u.id})">Aceptar</button>`
+        : u.sent ? `<span class="muted">Solicitud enviada ✓</span>`
+        : `<button class="small" onclick="addFriendWelcome(${u.id})">➕ Agregar</button>`}
+    </div>`).join("")
+    || '<div class="card muted">Eres el primero en La Colonia Hot. Invita a tus amigos.</div>') +
+    `</div>
+    <button class="ghost" style="width:100%" onclick="go('colonia')">Ir a mis noticias 🔥</button>`);
+}
+window.addFriendWelcome = async id => { await api(`/api/friends/${id}/request`, { method: "POST", body: {} }); render(); };
+window.acceptFriendWelcome = async id => { await api(`/api/friends/${id}/accept`, { method: "POST", body: {} }); render(); };
+window.addAllFriends = async () => {
+  const d = await api("/api/friends/add-all", { method: "POST", body: {} });
+  alert(d.sent ? `✅ Solicitud enviada a ${d.sent} vecino${d.sent === 1 ? "" : "s"}.` : "Ya los agregaste a todos.");
+  render();
+};
+
+// ---------- Muro / Noticias ----------
 const payGate = (id, p) => p && p.creatorId ? `<div class="covered">🔞 Solo suscriptores<br>
   <b>Suscríbete por $${p.creatorPrice} al mes para seguir viendo</b><br>
   <button class="small" onclick="subscribeCreator(${p.creatorId},${id})">Suscribirme $${p.creatorPrice}</button>
@@ -193,7 +227,7 @@ function postCard(p) { lastPosts[p.id] = p;
       <div onclick="openProfile(${p.authorId})" style="cursor:pointer">${avatar(p.authorName, p.authorPhoto, p.authorId, p.authorProfileVideo)}</div>
       <div class="who">
         <div class="name" onclick="openProfile(${p.authorId})">${esc(p.authorName)} ${p.authorPremium ? '<span class="badge">PREMIUM</span>' : ""}</div>
-        <div class="when">${timeAgo(p.createdAt)}${p.groupName ? " · " + esc(p.groupName) : ""} · 🌎${p.adult ? " · 🔞 adultos" : ""}</div>
+        <div class="when">${timeAgo(p.createdAt)}${p.groupName ? " · " + esc(p.groupName) : ""} · ${p.colonia ? "🔥 La Colonia Hot" : "🌎"}${p.adult ? " · 🔞 adultos" : ""}</div>
       </div>
       ${p.authorId === me.id || me.founder ? `<button class="ghost small" onclick="deletePost(${p.id})">Borrar</button>` : ""}
     </div>
@@ -207,17 +241,30 @@ function postCard(p) { lastPosts[p.id] = p;
       <button class="report" title="Reportar" onclick="reportTarget('post',${p.id})">🚩</button>
     </div><div id="comments-${p.id}"></div></article>`;
 }
-async function feedView() {
-  shell(`<p class="muted">Cargando tu muro…</p>`);
+async function coloniaView() { return feedView(true); }
+async function feedView(colonia = false) {
+  feedSection = colonia ? "colonia" : "plaza";
+  const useScope = colonia ? coloniaScope : scope;
+  shell(`<p class="muted">${colonia ? "Cargando tus noticias…" : "Cargando tu muro…"}</p>`);
   const [feed, stories] = await Promise.all([
-    api(`/api/feed?scope=${scope}${groupOpen ? "&groupId=" + groupOpen : ""}`),
-    api("/api/stories").catch(() => ({ stories: [] }))]);
+    api(`/api/feed?scope=${useScope}${colonia ? "&section=colonia" : ""}${groupOpen ? "&groupId=" + groupOpen : ""}`),
+    api("/api/stories" + (colonia ? "?section=colonia" : "")).catch(() => ({ stories: [] }))]);
   lastStories = stories.stories || [];
   shell(`
+    ${colonia ? `<div class="card colonia-head"><h2 style="margin:0">🔥 La Colonia Hot</h2>
+      <p class="muted" style="margin:6px 0">Tu sección de noticias, como la de siempre y <b>100% gratis</b>:
+      publicaciones de tus amigos, historias, grupos, mensajes y avisos. Sin Premium.</p>
+      <div class="chips">
+        <button class="ghost small" onclick="go('people')">👥 Amigos y gente</button>
+        <button class="ghost small" onclick="addAllFriends()">➕ Agregar a todos</button>
+        <button class="ghost small" onclick="go('groups')">🧑‍🤝‍🧑 Grupos</button>
+        <button class="ghost small" onclick="go('messages')">💬 Mensajes</button>
+        <button class="ghost small" onclick="go('alerts')">🔔 Avisos</button>
+      </div></div>` : ""}
     <input id="storyFile" type="file" accept="image/*,video/*" style="display:none" onchange="publishStoryFile(this)">
     <div class="stories">
       <div class="story create" onclick="document.getElementById('storyFile').click()">
-        <div class="photo">${me.profileVideoMediaId ? `<video src="/media/${me.profileVideoMediaId}" ${me.photoMediaId ? `poster="/media/${me.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=60){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : me.photoMediaId ? `<img src="/media/${me.photoMediaId}" alt="">` : "👤"}</div>
+        <div class="photo">${me.profileVideoMediaId ? `<video src="/media/${me.profileVideoMediaId}" ${me.photoMediaId ? `poster="/media/${me.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : me.photoMediaId ? `<img src="/media/${me.photoMediaId}" alt="">` : "👤"}</div>
         <div class="plus">+</div><div class="label">Crear historia</div>
       </div>
       ${lastStories.map(st => `<div class="story" onclick="openStory(${st.id})" title="Ver historia de ${esc(st.authorName)}">
@@ -225,7 +272,7 @@ async function feedView() {
           : st.mediaId && String(st.mediaMime).startsWith("image") ? `<img src="/media/${st.mediaId}" alt="">`
           : st.mediaId && String(st.mediaMime).startsWith("video") ? `<video src="/media/${st.mediaId}" muted playsinline preload="metadata"></video>`
           : `<div style="height:100%;display:flex;align-items:center;justify-content:center;padding:14px;text-align:center">${esc(st.body)}</div>`}
-        <div class="savatar">${st.authorProfileVideo ? `<video src="/media/${st.authorProfileVideo}" ${st.authorPhoto ? `poster="/media/${st.authorPhoto}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=60){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : st.authorPhoto ? `<img src="/media/${st.authorPhoto}" alt="">` : esc((st.authorName || "?")[0].toUpperCase())}</div>
+        <div class="savatar">${st.authorProfileVideo ? `<video src="/media/${st.authorProfileVideo}" ${st.authorPhoto ? `poster="/media/${st.authorPhoto}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : st.authorPhoto ? `<img src="/media/${st.authorPhoto}" alt="">` : esc((st.authorName || "?")[0].toUpperCase())}</div>
         <div class="sname">${esc(st.authorName)}</div></div>`).join("")}
     </div>
     <div class="composer">
@@ -234,8 +281,8 @@ async function feedView() {
       <input id="postFile" type="file" accept="image/*,video/*" style="display:none"
         onchange="document.getElementById('fileName').textContent=this.files[0]?'📎 '+this.files[0].name:''">
       <div id="fileName" class="muted"></div>
-      <label class="check"><input type="checkbox" id="postAdult"><span>🔞 Es contenido de adultos (va tapado: gratis ven 1 segundo una vez, Premium sin límite)</span></label>
-      <label class="check"><input type="checkbox" id="postCreator"><span>💎 Solo para mis suscriptores (${me.founder ? "fundador: recibes el 100%, sin comisión" : "creadoras verificadas: tú recibes 79%"})</span></label>
+      ${colonia ? "" : `<label class="check"><input type="checkbox" id="postAdult"><span>🔞 Es contenido de adultos (va tapado: gratis ven 1 segundo una vez, Premium sin límite)</span></label>
+      <label class="check"><input type="checkbox" id="postCreator"><span>💎 Solo para mis suscriptores (${me.founder ? "fundador: recibes el 100%, sin comisión" : "creadoras verificadas: tú recibes 79%"})</span></label>`}
       <div class="opts">
         <button class="ghost small" onclick="document.getElementById('postFile').click()">🖼️ Foto/video</button>
         <button class="ghost small" onclick="publishStory()">⏱️ Historia 24 h</button>
@@ -243,22 +290,30 @@ async function feedView() {
         <button onclick="publish()">Publicar</button>
       </div>
     </div>
-    <div class="chips"><button class="${scope === "public" ? "" : "ghost"} small" onclick="scope='public';render()">🌎 Muro público</button>
-    <button class="${scope === "friends" ? "" : "ghost"} small" onclick="scope='friends';render()">👥 Mis amigos</button></div>
-    ${feed.posts.map(postCard).join("") || '<div class="card center muted">Todavía no hay publicaciones. Sé el primero.</div>'}`);
+    <div class="chips">${colonia
+      ? `<button class="${coloniaScope === "friends" ? "" : "ghost"} small" onclick="coloniaScope='friends';render()">📰 Noticias de mis amigos</button>
+         <button class="${coloniaScope === "public" ? "" : "ghost"} small" onclick="coloniaScope='public';render()">🌎 Toda la colonia</button>`
+      : `<button class="${scope === "public" ? "" : "ghost"} small" onclick="scope='public';render()">🌎 Muro público</button>
+         <button class="${scope === "friends" ? "" : "ghost"} small" onclick="scope='friends';render()">👥 Mis amigos</button>`}</div>
+    ${feed.posts.map(postCard).join("") || (colonia
+      ? '<div class="card center muted">Todavía no hay noticias. Agrega amigos y publica la primera.</div>'
+      : '<div class="card center muted">Todavía no hay publicaciones. Sé el primero.</div>')}`);
 }
 window.publish = async () => {
   try { const file = document.getElementById("postFile").files[0];
     await api("/api/posts", { method: "POST", body: { body: document.getElementById("postBody").value,
-      adult: document.getElementById("postAdult").checked, creatorOnly: document.getElementById("postCreator").checked, groupId: groupOpen,
+      colonia: feedSection === "colonia",
+      adult: document.getElementById("postAdult")?.checked === true,
+      creatorOnly: document.getElementById("postCreator")?.checked === true, groupId: groupOpen,
       dataUrl: file ? await fileToDataUrl(file) : null } }); render();
   } catch (e) { alert(e.message); }
 };
 window.publishStory = async () => {
   try { const file = document.getElementById("postFile").files[0];
     await api("/api/stories", { method: "POST", body: { body: document.getElementById("postBody").value,
-      adult: document.getElementById("postAdult").checked, dataUrl: file ? await fileToDataUrl(file) : null } });
-    view = "feed"; await render(); window.scrollTo({ top: 0, behavior: "smooth" });
+      colonia: feedSection === "colonia",
+      adult: document.getElementById("postAdult")?.checked === true, dataUrl: file ? await fileToDataUrl(file) : null } });
+    view = feedSection === "colonia" ? "colonia" : "feed"; await render(); window.scrollTo({ top: 0, behavior: "smooth" });
     alert("✅ Historia publicada. Se ve arriba en el muro por 24 horas.");
   } catch (e) { alert(e.message); }
 };
@@ -268,9 +323,10 @@ window.publishStoryFile = async input => {
   try {
     await api("/api/stories", { method: "POST", body: {
       body: document.getElementById("postBody")?.value || "",
+      colonia: feedSection === "colonia",
       adult: document.getElementById("postAdult")?.checked === true,
       dataUrl: await fileToDataUrl(file) } });
-    view = "feed"; await render(); window.scrollTo({ top: 0, behavior: "smooth" });
+    view = feedSection === "colonia" ? "colonia" : "feed"; await render(); window.scrollTo({ top: 0, behavior: "smooth" });
     alert("✅ Historia publicada. Se ve arriba en el muro por 24 horas.");
   } catch (e) { alert("No se pudo publicar la historia: " + e.message); }
   finally { input.value = ""; }
@@ -298,7 +354,7 @@ window.openStory = id => {
   viewer.innerHTML = `<div class="story-viewer" onclick="if(event.target===this)closeStory()">
     <div class="story-view-card">
       <div class="story-view-head">
-        <div class="avatar has-story">${st.authorProfileVideo ? `<video src="/media/${st.authorProfileVideo}" ${st.authorPhoto ? `poster="/media/${st.authorPhoto}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=60){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : st.authorPhoto ? `<img src="/media/${st.authorPhoto}" alt="">` : esc((st.authorName || "?")[0].toUpperCase())}</div>
+        <div class="avatar has-story">${st.authorProfileVideo ? `<video src="/media/${st.authorProfileVideo}" ${st.authorPhoto ? `poster="/media/${st.authorPhoto}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : st.authorPhoto ? `<img src="/media/${st.authorPhoto}" alt="">` : esc((st.authorName || "?")[0].toUpperCase())}</div>
         <div class="grow"><b>${esc(st.authorName)}</b><div class="muted">${timeAgo(st.createdAt)} · Historia 24 h</div></div>
         <button class="ghost small" onclick="closeStory()" aria-label="Cerrar">✕</button>
       </div>
@@ -365,11 +421,18 @@ window.reportTarget = async (type, id) => {
 
 // ---------- Gente / amigos ----------
 async function peopleView() {
-  const d = await api("/api/people");
-  shell(`<h2>Gente en La Plaza</h2>` + (d.people.map(u => `<div class="card person">
+  const d = await api("/api/people" + (nearbyOnly ? "?nearby=1" : ""));
+  shell(`<h2>Gente en La Plaza</h2>
+    <div class="chips">
+      <button class="${nearbyOnly ? "ghost" : ""} small" onclick="nearbyOnly=false;render()">👥 Todos</button>
+      <button class="${nearbyOnly ? "" : "ghost"} small" onclick="nearbyOnly=true;render()">📍 Gente cercana</button>
+      <button class="ghost small" onclick="shareLocation()">📍 Compartir mi ubicación</button>
+      <button class="ghost small" onclick="addAllFriends()">➕ Agregar a todos</button>
+    </div>
+    ${nearbyOnly && !d.hasLocation ? '<div class="card muted">Toca «Compartir mi ubicación» para ver quién está cerca. Se guarda redondeada a ~1 km, nunca exacta.</div>' : ""}` + (d.people.map(u => `<div class="card person">
     <div onclick="openProfile(${u.id})" style="cursor:pointer">${avatar(u.name, u.photoMediaId, u.id, u.profileVideoMediaId)}</div>
     <div class="grow"><b onclick="openProfile(${u.id})" style="cursor:pointer">${esc(u.name)}</b> ${u.premium ? '<span class="badge">PREMIUM</span>' : ""}
-    <div class="muted">${esc(u.city)} ${esc(u.bio)}</div></div>
+    <div class="muted">${esc(u.city)}${u.distanceKm != null ? ` · 📍 a ${u.distanceKm} km` : ""} ${esc(u.bio)}</div></div>
     ${u.isFriend ? `<button class="small" onclick="openChat(${u.id},'${esc(u.name)}')">Mensaje</button>`
       : u.received ? `<button class="small" onclick="acceptFriend(${u.id})">Aceptar</button>`
       : u.sent ? `<span class="muted">Solicitud enviada</span>`
@@ -378,6 +441,15 @@ async function peopleView() {
     <button class="ghost small" onclick="reportTarget('user',${u.id})">🚩</button></div>`).join("")
     || '<div class="card muted">Todavía no hay más gente. Invita a tus amigos.</div>'));
 }
+window.shareLocation = () => {
+  if (!navigator.geolocation) return alert("Tu teléfono no comparte ubicación aquí.");
+  navigator.geolocation.getCurrentPosition(async pos => {
+    try { await api("/api/me/location", { method: "POST",
+      body: { lat: pos.coords.latitude, lng: pos.coords.longitude } });
+      nearbyOnly = true; alert("✅ Ubicación guardada (redondeada a ~1 km)."); render();
+    } catch (e) { alert(e.message); }
+  }, () => alert("No diste permiso de ubicación. Puedes seguir usando La Colonia Hot sin compartirla."));
+};
 window.addFriend = async id => { await api(`/api/friends/${id}/request`, { method: "POST", body: {} }); render(); };
 window.acceptFriend = async id => { await api(`/api/friends/${id}/accept`, { method: "POST", body: {} }); render(); };
 window.blockUser = async id => { if (confirm("¿Bloquear a esta persona? No la verás ni te podrá escribir."))
@@ -385,13 +457,13 @@ window.blockUser = async id => { if (confirm("¿Bloquear a esta persona? No la v
 
 // ---------- Grupos ----------
 async function groupsView() {
-  if (groupOpen) { view = "feed"; return feedView(); }
+  if (groupOpen) { const col = feedSection === "colonia"; view = col ? "colonia" : "feed"; return feedView(col); }
   const d = await api("/api/groups");
   shell(`<h2>Grupos</h2><div class="card"><input id="gName" placeholder="Nombre del grupo">
     <input id="gDesc" placeholder="¿De qué es?"><button onclick="createGroup()">Crear grupo</button></div>` +
     d.groups.map(g => `<div class="card"><b>${esc(g.name)}</b><div class="muted">${esc(g.description)} · ${g.members} miembros</div>
       <div class="actions">${g.joined
-        ? `<button class="small" onclick="groupOpen=${g.id};view='feed';render()">Ver publicaciones</button>`
+        ? `<button class="small" onclick="groupOpen=${g.id};render()">Ver publicaciones</button>`
         : `<button class="small" onclick="joinGroup(${g.id})">Unirme</button>`}</div></div>`).join(""));
 }
 window.createGroup = async () => { await api("/api/groups", { method: "POST",
@@ -425,9 +497,10 @@ window.sendMsg = async () => { try { await api(`/api/messages/${chatWith.id}`, {
 // ---------- Avisos ----------
 async function alertsView() {
   const d = await api("/api/notifications");
-  shell(`<h2>Avisos</h2><button class="ghost small" onclick="enablePush()">Activar avisos en este teléfono</button>` +
+  shell(`<h2>Avisos</h2><p class="muted">Aquí te llegan los avisos de mensajes y publicaciones nuevas de tus amigos. Activa los del teléfono para enterarte aunque la app esté cerrada.</p><button class="ghost small" onclick="enablePush()">🔔 Activar avisos en este teléfono</button>` +
     (d.notifications.map(n => `<div class="card">${esc(n.body)}<div class="muted">${new Date(n.createdAt).toLocaleString("es-MX")}</div></div>`).join("")
     || '<div class="card muted">Sin avisos.</div>'));
+  if (me) me.unreadNotifications = 0;
   api("/api/notifications/read", { method: "POST", body: {} }).catch(() => {});
 }
 window.enablePush = async () => {
@@ -470,7 +543,7 @@ async function profileView() {
           || '<p class="muted">Agrega tu trabajo, estudios, ciudad y cumpleaños con «Editar perfil».</p>'}</div></div>` : ""}
       ${d.friends.length ? `<div class="card"><h3>Amigos · ${d.friendCount}</h3>
         <div class="grid3">${d.friends.slice(0, 6).map(f => `<div class="cell" onclick="openProfile(${f.id})">
-          ${f.profileVideoMediaId ? `<video class="grid-video" src="/media/${f.profileVideoMediaId}" ${f.photoMediaId ? `poster="/media/${f.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=60){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : f.photoMediaId ? `<img src="/media/${f.photoMediaId}" alt="">` : `<div class="initial">${esc((f.name || "?")[0].toUpperCase())}</div>`}
+          ${f.profileVideoMediaId ? `<video class="grid-video" src="/media/${f.profileVideoMediaId}" ${f.photoMediaId ? `poster="/media/${f.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : f.photoMediaId ? `<img src="/media/${f.photoMediaId}" alt="">` : `<div class="initial">${esc((f.name || "?")[0].toUpperCase())}</div>`}
           <div class="cap">${esc(f.name)}</div></div>`).join("")}</div></div>` : ""}
       <h2>Publicaciones</h2>
       ${d.posts.map(postCard).join("") || '<div class="card center muted">Todavía no hay publicaciones.</div>'}`,
@@ -480,7 +553,7 @@ async function profileView() {
         : '<p class="muted">Todavía no hay fotos. Sube tu foto de perfil, tu portada o publica una foto.</p>'}</div>`,
     friends: `<div class="card"><h3>Amigos · ${d.friendCount}</h3>
       ${d.friends.length ? `<div class="grid3">${d.friends.map(f => `<div class="cell" onclick="openProfile(${f.id})">
-        ${f.profileVideoMediaId ? `<video class="grid-video" src="/media/${f.profileVideoMediaId}" ${f.photoMediaId ? `poster="/media/${f.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=60){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : f.photoMediaId ? `<img src="/media/${f.photoMediaId}" alt="">` : `<div class="initial">${esc((f.name || "?")[0].toUpperCase())}</div>`}
+        ${f.profileVideoMediaId ? `<video class="grid-video" src="/media/${f.profileVideoMediaId}" ${f.photoMediaId ? `poster="/media/${f.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : f.photoMediaId ? `<img src="/media/${f.photoMediaId}" alt="">` : `<div class="initial">${esc((f.name || "?")[0].toUpperCase())}</div>`}
         <div class="cap">${esc(f.name)}</div></div>`).join("")}</div>`
         : '<p class="muted">Todavía no hay amigos aquí. Busca gente en la pestaña Gente.</p>'}</div>`,
     info: `<div class="card"><h3>Información</h3>
@@ -495,12 +568,17 @@ async function profileView() {
   const prem = isMe ? await api("/api/premium").catch(() => ({})) : {};
   shell(`
     <div class="profile-head">
-      <div class="cover">${u.coverMediaId ? `<img src="/media/${u.coverMediaId}" alt="">` : ""}
-        ${isMe ? `<button class="edit-cover" onclick="document.getElementById('coverFile').click()">📷 Editar foto de portada</button>
-        <input id="coverFile" type="file" accept="image/*" style="display:none" onchange="saveCover(this)">` : ""}
+      <div class="cover">${u.coverVideoMediaId
+          ? `<video class="cover-video" style="${coverStyle(u)}" src="/media/${u.coverVideoMediaId}" ${u.coverMediaId ? `poster="/media/${u.coverMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata" aria-label="Portada en movimiento"></video>`
+          : u.coverMediaId ? `<img style="${coverStyle(u)}" src="/media/${u.coverMediaId}" alt="">` : ""}
+        ${isMe ? `<button class="edit-cover" onclick="document.getElementById('coverFile').click()">📷 Foto de portada</button>
+        <button class="edit-cover edit-cover-video" onclick="document.getElementById('coverVideoFile').click()">🎬 Video de portada</button>
+        ${(me.coverVideoMediaId || me.coverMediaId) ? `<button class="edit-cover edit-cover-adjust" onclick="openCoverEditor()">🎯 Ajustar portada</button>` : ""}
+        <input id="coverFile" type="file" accept="image/*" style="display:none" onchange="saveCover(this)">
+        <input id="coverVideoFile" type="file" accept="video/*" style="display:none" onchange="saveCoverVideoOnly(this)">` : ""}
       </div>
       <div class="profile-main">
-        <div class="profile-photo${profileHasStory ? " has-story" : ""}"${profileHasStory ? ` title="Ver historia" onclick="openStoryByAuthor(event,${u.id})"` : ""}>${u.profileVideoMediaId ? `<video src="/media/${u.profileVideoMediaId}" ${u.photoMediaId ? `poster="/media/${u.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=60){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : u.photoMediaId ? `<img src="/media/${u.photoMediaId}" alt="">` : esc((u.name || "?")[0].toUpperCase())}</div>
+        <div class="profile-photo${profileHasStory ? " has-story" : ""}"${profileHasStory ? ` title="Ver historia" onclick="openStoryByAuthor(event,${u.id})"` : ""}>${u.profileVideoMediaId ? `<video src="/media/${u.profileVideoMediaId}" ${u.photoMediaId ? `poster="/media/${u.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : u.photoMediaId ? `<img src="/media/${u.photoMediaId}" alt="">` : esc((u.name || "?")[0].toUpperCase())}</div>
         ${profileHasStory ? `<p class="muted center" style="margin:6px 0 0">Toca la foto para ver su historia</p>` : ""}
         <div class="profile-name">${esc(u.name)} ${u.premium ? '<span class="badge">PREMIUM</span>' : ""}</div>
         ${u.bio ? `<div class="profile-bio">${esc(u.bio)}</div>` : ""}
@@ -544,11 +622,113 @@ async function profileView() {
     <button class="ghost" onclick="logout()">Cerrar sesión</button>` : ""}`);
   if (isMe && me.founder) loadAdmin();
 }
-window.saveCover = async input => {
-  const file = input.files[0]; if (!file) return;
-  try { await api("/api/me/cover", { method: "POST", body: { dataUrl: await fileToDataUrl(file) } });
-    me = (await api("/api/me")).user; alert("✅ Portada guardada"); render();
-  } catch (e) { alert("No se pudo guardar la portada: " + e.message); }
+// ---------- Encuadre de portada según la toma: arrastrar + zoom ----------
+const coverStyle = u => `object-position:${u.coverPosX ?? 50}% ${u.coverPosY ?? 50}%;transform:scale(${u.coverZoom ?? 1});transform-origin:${u.coverPosX ?? 50}% ${u.coverPosY ?? 50}%`;
+let coverEdit = null;
+window.openCoverEditor = (file = null, kind = null, returnToEdit = false) => {
+  const isVideo = kind ? kind === "video" : !!me.coverVideoMediaId;
+  const src = file ? URL.createObjectURL(file)
+    : isVideo ? `/media/${me.coverVideoMediaId}` : `/media/${me.coverMediaId}`;
+  coverEdit = { file, isVideo, returnToEdit,
+    x: file ? 50 : (me.coverPosX ?? 50), y: file ? 50 : (me.coverPosY ?? 50),
+    zoom: file ? 1 : (me.coverZoom ?? 1) };
+  const el = document.createElement("div");
+  el.id = "coverEditor"; el.className = "cover-editor";
+  el.innerHTML = `<div class="cover-editor-card">
+    <h3 style="margin-top:0">🎯 Ajusta tu portada</h3>
+    <p class="muted">Arrastra ${isVideo ? "el video" : "la foto"} para encuadrarla según la toma y usa el zoom si quieres acercar.</p>
+    <div class="cover-frame" id="coverFrame">${isVideo
+      ? `<video id="coverFrameMedia" src="${src}" autoplay muted loop playsinline ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}"></video>`
+      : `<img id="coverFrameMedia" src="${src}" alt="">`}</div>
+    <label class="muted">Zoom</label>
+    <input id="coverZoom" type="range" min="1" max="3" step="0.01" value="${coverEdit.zoom}" oninput="coverZoomInput(this.value)">
+    <div class="row"><button class="ghost grow" onclick="closeCoverEditor()">Cancelar</button>
+    <button class="grow" id="coverSaveBtn" onclick="saveCoverEditor()">Guardar portada</button></div></div>`;
+  document.body.appendChild(el);
+  applyCoverFrame();
+  const frame = document.getElementById("coverFrame");
+  const pointers = new Map(); let lastDist = 0;
+  frame.addEventListener("pointerdown", e => { pointers.set(e.pointerId, e); frame.setPointerCapture(e.pointerId); });
+  frame.addEventListener("pointermove", e => {
+    if (!pointers.has(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId); pointers.set(e.pointerId, e);
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (lastDist) { coverEdit.zoom = Math.min(3, Math.max(1, coverEdit.zoom * dist / lastDist));
+        document.getElementById("coverZoom").value = coverEdit.zoom; applyCoverFrame(); }
+      lastDist = dist; return;
+    }
+    const r = frame.getBoundingClientRect();
+    coverEdit.x = Math.min(100, Math.max(0, coverEdit.x - (e.clientX - prev.clientX) / r.width * 100 / coverEdit.zoom));
+    coverEdit.y = Math.min(100, Math.max(0, coverEdit.y - (e.clientY - prev.clientY) / r.height * 100 / coverEdit.zoom));
+    applyCoverFrame();
+  });
+  const end = e => { pointers.delete(e.pointerId); lastDist = 0; };
+  frame.addEventListener("pointerup", end); frame.addEventListener("pointercancel", end);
+};
+function applyCoverFrame() {
+  const m = document.getElementById("coverFrameMedia"); if (!m || !coverEdit) return;
+  m.style.objectPosition = `${coverEdit.x}% ${coverEdit.y}%`;
+  m.style.transform = `scale(${coverEdit.zoom})`;
+  m.style.transformOrigin = `${coverEdit.x}% ${coverEdit.y}%`;
+}
+window.coverZoomInput = v => { if (coverEdit) { coverEdit.zoom = Number(v); applyCoverFrame(); } };
+window.closeCoverEditor = () => { document.getElementById("coverEditor")?.remove(); coverEdit = null; };
+window.saveCoverEditor = async () => {
+  if (!coverEdit) return;
+  const btn = document.getElementById("coverSaveBtn");
+  const frame = { coverPosX: coverEdit.x, coverPosY: coverEdit.y, coverZoom: coverEdit.zoom };
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = "Guardando…"; }
+    if (coverEdit.file && coverEdit.isVideo) await uploadCoverVideo(coverEdit.file, frame);
+    else if (coverEdit.file) await api("/api/me/cover", { method: "POST",
+      body: { dataUrl: await fileToDataUrl(coverEdit.file), ...frame } });
+    else await api("/api/me/cover-position", { method: "POST", body: frame });
+    me = (await api("/api/me")).user;
+    const back = coverEdit.returnToEdit; closeCoverEditor();
+    alert("✅ Portada guardada con tu encuadre");
+    if (back) editProfileView(); else { profileId = me.id; view = "profile"; render(); }
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = "Guardar portada"; }
+    alert("No se pudo guardar la portada: " + e.message);
+  }
+};
+window.saveCover = input => {
+  const file = input.files[0]; input.value = ""; if (!file) return;
+  openCoverEditor(file, "image");
+};
+async function uploadCoverVideo(file, frame = {}) {
+  if (!file.type.startsWith("video/")) throw new Error("Elige un video para tu portada.");
+  if (file.size > 50 * 1024 * 1024) throw new Error("El video de portada pasa de 50 MB. Elige uno de menor calidad.");
+  const duration = await videoDuration(file);
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error("No se pudo leer ese video.");
+  return api("/api/me/cover-video", { method: "POST",
+    body: { dataUrl: await rawFileToDataUrl(file), durationSeconds: duration, ...frame } });
+}
+window.saveCoverVideoOnly = input => {
+  const file = input.files[0]; input.value = ""; if (!file) return;
+  openCoverEditor(file, "video");
+};
+window.removeCoverVideo = async () => {
+  if (!confirm("¿Quitar tu video de portada?")) return;
+  try {
+    await api("/api/me/cover-video", { method: "DELETE", body: {} });
+    me = (await api("/api/me")).user; alert("Video de portada quitado."); render();
+  } catch (e) { alert("No se pudo quitar: " + e.message); }
+};
+window.coverFromEdit = (input, kind) => {
+  const file = input.files[0]; input.value = ""; if (!file) return;
+  openCoverEditor(file, kind, true);
+};
+window.previewCoverVideo = async input => {
+  const file = input.files[0], box = document.getElementById("pCoverVideoPreview");
+  if (!file || !box) return;
+  try {
+    const duration = await videoDuration(file);
+    box.innerHTML = `<video class="cover-video-preview" src="${URL.createObjectURL(file)}" autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline></video>
+      <p class="muted">Dura ${Math.round(duration)} segundos. Se verá en bucle sin sonido en tu portada${duration > 99 ? ", recortado a 1:39" : ""}. Toca «Guardar cambios».</p>`;
+  } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; input.value = ""; }
 };
 window.savePhotoOnly = async input => {
   const file = input.files[0]; if (!file) return;
@@ -567,8 +747,8 @@ async function uploadProfileVideo(file) {
   if (!file.type.startsWith("video/")) throw new Error("Elige un video para tu perfil.");
   if (file.size > 50 * 1024 * 1024) throw new Error("El video de perfil pasa de 50 MB. Elige uno de menor calidad.");
   const duration = await videoDuration(file);
-  if (!Number.isFinite(duration) || duration < 30)
-    throw new Error(`El video de perfil debe durar 30 segundos como mínimo. Ese dura ${Math.round(duration || 0)} segundos.`);
+  if (!Number.isFinite(duration) || duration <= 0)
+    throw new Error("No se pudo leer ese video.");
   return api("/api/me/profile-video", { method: "POST",
     body: { dataUrl: await rawFileToDataUrl(file), durationSeconds: duration } });
 }
@@ -577,7 +757,7 @@ window.saveProfileVideoOnly = async input => {
   try {
     await uploadProfileVideo(file);
     me = (await api("/api/me")).user;
-    alert("✅ Video de perfil guardado. Se reproduce en bucle sin sonido (máximo 60 segundos).");
+    alert("✅ Video de perfil guardado. Se reproduce en bucle sin sonido (máximo 1:39).");
     render();
   } catch (e) { alert("No se pudo guardar el video: " + e.message); }
   finally { input.value = ""; }
@@ -592,15 +772,20 @@ window.removeProfileVideo = async () => {
 window.editProfileView = () => {
   shell(`<h2>✏️ Editar perfil</h2>
     <div class="card">
-    <label class="muted">Foto de portada</label>
+    <label class="muted">Foto de portada (amplia, ajustable según la toma)</label>
     ${me.coverMediaId ? `<img class="post-media" style="width:100%;margin:6px 0;border-radius:10px" src="/media/${me.coverMediaId}" alt="">` : ""}
-    <input id="pCover" type="file" accept="image/*" onchange="previewEditPhoto(this,'pCoverPreview')">
+    <input id="pCover" type="file" accept="image/*" onchange="coverFromEdit(this,'image')">
     <div id="pCoverPreview" class="center"></div>
+    <label class="muted">🎬 Video de portada en movimiento (de 1 segundo a 1:39; bucle sin sonido, ajustable según la toma)</label>
+    ${me.coverVideoMediaId ? `<video class="cover-video-preview" src="/media/${me.coverVideoMediaId}" ${me.coverMediaId ? `poster="/media/${me.coverMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>
+    <button class="ghost small" onclick="removeCoverVideo()">Quitar video de portada</button>` : ""}
+    <input id="pCoverVideo" type="file" accept="video/*" onchange="coverFromEdit(this,'video')">
+    <div id="pCoverVideoPreview" class="center"></div>
     <label class="muted">Foto de perfil</label>
     <input id="pPhoto" type="file" accept="image/*" onchange="previewProfilePhoto(this)">
     <div id="pPhotoPreview" class="center"></div>
-    <label class="muted">🎬 Video de perfil en movimiento (30 segundos mínimo; se reproduce en bucle sin sonido, máximo 60 segundos)</label>
-    ${me.profileVideoMediaId ? `<video class="profile-video-preview" src="/media/${me.profileVideoMediaId}" ${me.photoMediaId ? `poster="/media/${me.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=60){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>
+    <label class="muted">🎬 Video de perfil en movimiento (de 1 segundo a 1:39; se reproduce en bucle sin sonido)</label>
+    ${me.profileVideoMediaId ? `<video class="profile-video-preview" src="/media/${me.profileVideoMediaId}" ${me.photoMediaId ? `poster="/media/${me.photoMediaId}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>
     <button class="ghost small" onclick="removeProfileVideo()">Quitar video de perfil</button>` : ""}
     <input id="pProfileVideo" type="file" accept="video/*" onchange="previewProfileVideo(this)">
     <div id="pProfileVideoPreview" class="center"></div>
@@ -624,7 +809,7 @@ window.editProfileView = () => {
         ${MONTHS.map((m, i) => `<option value="${i + 1}" ${me.birthdayMonth === i + 1 ? "selected" : ""}>${m}</option>`).join("")}</select>
     </div>
     <button id="saveProfileBtn" style="width:100%" onclick="saveProfile()">Guardar cambios</button>
-    <p class="muted center">Tu nombre, fotos y datos se actualizan al instante en el muro, Citas, Swingers y Creadoras.</p>
+    <p class="muted center">Tu nombre, fotos y videos se actualizan al instante en el muro, La Colonia Hot, Citas, Swingers y Creadoras.</p>
     <button class="ghost" style="width:100%" onclick="render()">Cancelar</button>
     </div>`);
 };
@@ -643,12 +828,12 @@ window.previewProfileVideo = async input => {
   if (!file || !box) return;
   try {
     const duration = await videoDuration(file);
-    if (!Number.isFinite(duration) || duration < 30) {
-      box.innerHTML = `<p class="error">Debe durar 30 segundos como mínimo. Ese dura ${Math.round(duration || 0)} segundos.</p>`;
+    if (!Number.isFinite(duration) || duration <= 0) {
+      box.innerHTML = `<p class="error">No se pudo leer ese video.</p>`;
       input.value = ""; return;
     }
-    box.innerHTML = `<video class="profile-video-preview" src="${URL.createObjectURL(file)}" autoplay muted loop ontimeupdate="if(this.currentTime>=60){this.currentTime=0;this.play().catch(()=>{})}" playsinline></video>
-      <p class="muted">Dura ${Math.round(duration)} segundos. Se verá en bucle sin sonido${duration > 60 ? ", recortado a los primeros 60 segundos" : ""}. Toca «Guardar cambios».</p>`;
+    box.innerHTML = `<video class="profile-video-preview" src="${URL.createObjectURL(file)}" autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline></video>
+      <p class="muted">Dura ${Math.round(duration)} segundos. Se verá en bucle sin sonido${duration > 99 ? ", recortado a 1:39" : ""}. Toca «Guardar cambios».</p>`;
   } catch (e) { box.innerHTML = `<p class="error">${esc(e.message)}</p>`; input.value = ""; }
 };
 window.saveProfile = async () => {
@@ -657,7 +842,7 @@ window.saveProfile = async () => {
   if (!name) return alert("Escribe tu nombre visible.");
   try {
     if (btn) { btn.disabled = true; btn.textContent = "Guardando…"; }
-    const cover = document.getElementById("pCover").files[0];
+    const cover = document.getElementById("pCover")?.files[0];
     if (cover) await api("/api/me/cover", { method: "POST", body: { dataUrl: await fileToDataUrl(cover) } });
     const file = document.getElementById("pPhoto").files[0];
     if (file) await api("/api/me/photo", { method: "POST", body: { dataUrl: await fileToDataUrl(file) } });
@@ -693,7 +878,7 @@ async function searchView() {
     ${d.groups.map(g => `<div class="card"><b>${esc(g.name)}</b>
       <div class="muted">${esc(g.description)} · ${g.members} miembros</div>
       <div class="actions">${g.joined
-        ? `<button class="small" onclick="groupOpen=${g.id};view='feed';render()">Ver publicaciones</button>`
+        ? `<button class="small" onclick="groupOpen=${g.id};render()">Ver publicaciones</button>`
         : `<button class="small" onclick="joinGroup(${g.id})">Unirme</button>`}</div></div>`).join("")
       || '<div class="card muted">Sin grupos con ese nombre.</div>'}`);
 }

@@ -111,7 +111,7 @@ label.check input{width:auto;margin-top:3px}
 
 /* Perfil con portada, como el de siempre */
 .profile-head{background:#242526;border-radius:12px;overflow:hidden;margin:12px 0;box-shadow:0 1px 2px rgba(0,0,0,.35)}
-.cover{height:200px;background:linear-gradient(135deg,#4c1d95,#7c3aed 55%,#db2777);position:relative}
+.cover{height:clamp(280px,46vw,400px);overflow:hidden;background:linear-gradient(135deg,#4c1d95,#7c3aed 55%,#db2777);position:relative}
 .cover img{width:100%;height:100%;object-fit:cover;display:block}
 .cover .edit-cover{position:absolute;right:12px;bottom:12px;background:rgba(36,37,38,.92);color:#e4e6eb;font-size:13px;padding:8px 12px}
 .profile-main{padding:0 16px 16px;text-align:center}
@@ -164,3 +164,17 @@ label.check input{width:auto;margin-top:3px}
 .profile-btns button{min-width:150px}
 .profile-video-preview{width:180px;height:180px;object-fit:cover;border-radius:50%;display:block;margin:8px auto;background:#000}
 .grid3 .cell .grid-video{width:100%;height:110px;object-fit:cover;display:block;background:#000}
+
+/* La Colonia Hot dentro de La Plaza: portada amplia en movimiento + encuadre */
+.colonia-head{border:1px solid #7c3aed}
+.cover video.cover-video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
+.cover .edit-cover-video{right:12px;bottom:52px}
+.cover .edit-cover-adjust{right:12px;bottom:92px}
+.cover>img,.cover>video.cover-video{transform-origin:center}
+.cover-video-preview{width:100%;max-height:220px;object-fit:cover;border-radius:10px;display:block;margin:8px 0;background:#000}
+.cover-editor{position:fixed;inset:0;z-index:110;background:rgba(0,0,0,.94);display:flex;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top,0px) + 14px) 12px calc(env(safe-area-inset-bottom,0px) + 14px)}
+.cover-editor-card{width:min(680px,100%);background:#242526;border-radius:18px;padding:16px;box-shadow:0 18px 50px rgba(0,0,0,.55)}
+.cover-frame{position:relative;height:clamp(280px,46vw,400px);border-radius:12px;overflow:hidden;background:#000;touch-action:none;cursor:grab}
+.cover-frame:active{cursor:grabbing}
+.cover-frame img,.cover-frame video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;user-select:none}
+.cover-editor input[type=range]{accent-color:#8b5cf6}
