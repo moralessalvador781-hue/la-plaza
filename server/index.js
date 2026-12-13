@@ -201,6 +201,22 @@ async function areFriends(a, b) {
     ((requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND addressee_id=$1))`, [a, b]);
   return r.rows.length > 0;
 }
+// Al fundador NO le escribe cualquiera: solo quien él acepte como amigo
+// o a quien él haya escrito directamente. El «mensaje a todos»
+// (broadcast) no desbloquea respuesta.
+async function canWriteToFounder(senderId, founderId) {
+  if (await areFriends(senderId, founderId)) return true;
+  const r = await q(`SELECT 1 FROM messages WHERE sender_id=$1 AND recipient_id=$2
+    AND broadcast=FALSE LIMIT 1`, [founderId, senderId]);
+  return r.rows.length > 0;
+}
+async function canMessage(sender, recipientId) {
+  if (sender.is_founder) return true;
+  const rec = (await q("SELECT is_founder FROM users WHERE id=$1 AND suspended=FALSE", [recipientId])).rows[0];
+  if (!rec) return false;
+  if (rec.is_founder) return canWriteToFounder(sender.id, recipientId);
+  return areFriends(sender.id, recipientId);
+}
 
 // ---------- Registro 18+ (correo + código) ----------
 app.post("/api/auth/request-code", async (req, res) => {
@@ -806,18 +822,25 @@ app.get("/api/messages/:id", requireUser, async (req, res) => {
     WHERE (m.sender_id=$1 AND m.recipient_id=$2)
     OR (m.sender_id=$2 AND m.recipient_id=$1) ORDER BY m.created_at LIMIT 200`, [req.user.id, id])).rows;
   await q("UPDATE messages SET read_at=now() WHERE sender_id=$1 AND recipient_id=$2 AND read_at IS NULL", [id, req.user.id]);
-  res.json({ messages: rows.map(m => {
+  const other = (await q("SELECT is_founder FROM users WHERE id=$1", [id])).rows[0];
+  res.json({ canReply: await canMessage(req.user, id), founderChat: !!other?.is_founder,
+    messages: rows.map(m => {
     const mine = m.sender_id === req.user.id;
     const locked = !!m.price_mxn && !mine && !m.unlocked && !req.user.is_founder;
     return { id: m.id, mine, body: m.body, createdAt: m.created_at, price: m.price_mxn,
+      broadcast: !!m.broadcast,
       locked, mediaId: locked ? null : m.media_id, mediaMime: m.media_mime };
   }) });
 });
 app.post("/api/messages/:id", requireUser, async (req, res) => {
   const id = Number(req.params.id), body = clean(req.body.body, 2000);
   if (!body) return res.status(400).json({ error: "Escribe un mensaje." });
-  if (!(await areFriends(req.user.id, id)) && !req.user.is_founder)
-    return res.status(403).json({ error: "Solo puedes escribir a tus amigos. Envíale una solicitud primero." });
+  const recipient = (await q("SELECT is_founder FROM users WHERE id=$1 AND suspended=FALSE", [id])).rows[0];
+  if (!recipient) return res.status(404).json({ error: "Usuario no encontrado." });
+  if (!(await canMessage(req.user, id)))
+    return res.status(403).json({ error: recipient.is_founder
+      ? "Salvador solo recibe mensajes de quien él acepte como amigo o a quien él escriba primero."
+      : "Solo puedes escribir a tus amigos. Envíale una solicitud primero." });
   const blocked = await blockedIds(req.user.id);
   if (blocked.includes(id)) return res.status(403).json({ error: "No puedes escribir a esta persona." });
   const m = (await q("INSERT INTO messages (sender_id,recipient_id,body) VALUES ($1,$2,$3) RETURNING id",
@@ -1008,6 +1031,10 @@ app.post("/api/creators/me/ppv", requireUser, async (req, res) => {
     if (!c) return res.status(403).json({ error: "Verifica tu mayoría de edad como creadora primero." });
     const recipientId = Number(req.body.recipientId), price = Math.max(20, Math.min(5000, Number(req.body.price) || 99));
     if (!recipientId || recipientId === req.user.id) return res.status(400).json({ error: "Elige a quién se lo mandas." });
+    const ppvRecipient = (await q("SELECT is_founder FROM users WHERE id=$1 AND suspended=FALSE", [recipientId])).rows[0];
+    if (!ppvRecipient) return res.status(404).json({ error: "Usuario no encontrado." });
+    if (ppvRecipient.is_founder && !(await canWriteToFounder(req.user.id, recipientId)))
+      return res.status(403).json({ error: "Salvador solo recibe mensajes de quien él acepte como amigo o a quien él escriba primero." });
     if (!req.body.dataUrl) return res.status(400).json({ error: "Sube la foto o video del mensaje pagado." });
     const mediaId = await saveMedia(req.user.id, req.body.dataUrl, true);
     const m = (await q(`INSERT INTO messages (sender_id,recipient_id,body,media_id,price_mxn,creator_id)
@@ -1202,6 +1229,25 @@ app.post("/api/dating/preview/:mediaId", requireUser, async (req, res) => {
   await q("INSERT INTO dating_previews (user_id,media_id) VALUES ($1,$2) ON CONFLICT DO NOTHING", [req.user.id, mediaId]);
   res.json({ ok: true, mediaId, previewSeconds: 1 });
 });
+// En Citas/Swingers el match es la aceptación; si el fundador escribió
+// primero, esa persona sí puede responderle aunque no haya match.
+async function founderWroteFirst(table, founderId, userId) {
+  const r = await q(`SELECT 1 FROM ${table} WHERE sender_id=$1 AND recipient_id=$2 LIMIT 1`,
+    [founderId, userId]);
+  return r.rows.length > 0;
+}
+async function datingCanChat(user, id) {
+  if (user.is_founder) return true;
+  if (await datingMatch(user.id, id)) return true;
+  const rec = (await q("SELECT is_founder FROM users WHERE id=$1", [id])).rows[0];
+  return !!rec?.is_founder && founderWroteFirst("dating_messages", id, user.id);
+}
+async function swingCanChat(user, id) {
+  if (user.is_founder) return true;
+  if (await swingMatch(user.id, id)) return true;
+  const rec = (await q("SELECT is_founder FROM users WHERE id=$1", [id])).rows[0];
+  return !!rec?.is_founder && founderWroteFirst("swing_messages", id, user.id);
+}
 app.get("/api/dating/matches", requireUser, async (req, res) => {
   const mine = await myDating(req.user.id);
   const rows = (await q(`SELECT d.*, u.name, u.birth_date FROM dating_swipes s
@@ -1215,7 +1261,7 @@ app.get("/api/dating/matches", requireUser, async (req, res) => {
 });
 app.get("/api/dating/chat/:id", requireUser, async (req, res) => {
   const id = Number(req.params.id);
-  if (!(await datingMatch(req.user.id, id)) && !req.user.is_founder)
+  if (!(await datingCanChat(req.user, id)))
     return res.status(403).json({ error: "Solo pueden chatear si hay match." });
   const rows = (await q(`SELECT m.*, md.mime AS media_mime FROM dating_messages m
     LEFT JOIN media md ON md.id=m.media_id
@@ -1235,7 +1281,7 @@ app.get("/api/dating/chat/:id", requireUser, async (req, res) => {
 app.post("/api/dating/chat/:id", requireUser, async (req, res) => {
   try {
     const id = Number(req.params.id);
-    if (!(await datingMatch(req.user.id, id)) && !req.user.is_founder)
+    if (!(await datingCanChat(req.user, id)))
       return res.status(403).json({ error: "Solo pueden chatear si hay match." });
     const blocked = await blockedIds(req.user.id);
     if (blocked.includes(id)) return res.status(403).json({ error: "No puedes escribir a esta persona." });
@@ -1419,7 +1465,7 @@ app.get("/api/swing/matches", requireUser, async (req, res) => {
 // chat completo (manda fotos sin límite y ve las de adultos sin previa).
 app.get("/api/swing/chat/:id", requireUser, async (req, res) => {
   const id = Number(req.params.id);
-  if (!(await swingMatch(req.user.id, id)) && !req.user.is_founder)
+  if (!(await swingCanChat(req.user, id)))
     return res.status(403).json({ error: "Solo pueden chatear si hay match." });
   const rows = (await q(`SELECT m.*, md.mime AS media_mime FROM swing_messages m
     LEFT JOIN media md ON md.id=m.media_id
@@ -1440,7 +1486,7 @@ app.get("/api/swing/chat/:id", requireUser, async (req, res) => {
 app.post("/api/swing/chat/:id", requireUser, async (req, res) => {
   try {
     const id = Number(req.params.id);
-    if (!(await swingMatch(req.user.id, id)) && !req.user.is_founder)
+    if (!(await swingCanChat(req.user, id)))
       return res.status(403).json({ error: "Solo pueden chatear si hay match." });
     const blocked = await blockedIds(req.user.id);
     if (blocked.includes(id)) return res.status(403).json({ error: "No puedes escribir a esta persona." });
@@ -1573,6 +1619,24 @@ app.get("/api/cron/sweep", async (req, res) => {
 setInterval(() => sweep().catch(() => {}), 60 * 1000);
 
 // ---------- Panel del fundador ----------
+// 📣 Mensaje a todos: solo el fundador. Llega a cada usuario registrado
+// como aviso (+ push si hay llaves) y como mensaje en su chat con él.
+// No abre respuesta: solo le escribe quien él acepte o a quien él
+// escriba directamente.
+app.post("/api/admin/broadcast", requireUser, requireFounder, async (req, res) => {
+  const body = clean(req.body.body, 2000);
+  if (!body) return res.status(400).json({ error: "Escribe el mensaje para todos." });
+  const blocked = await blockedIds(req.user.id);
+  const rows = (await q(`SELECT id FROM users WHERE id<>$1 AND suspended=FALSE
+    AND id NOT IN ${notIn(blocked)} ORDER BY id`, [req.user.id])).rows;
+  for (const r of rows) {
+    await q("INSERT INTO messages (sender_id,recipient_id,body,broadcast) VALUES ($1,$2,$3,TRUE)",
+      [req.user.id, r.id, body]);
+    await notify(r.id, "broadcast", `📣 ${req.user.name}: ${body}`, "messages");
+  }
+  res.json({ ok: true, sent: rows.length, total: rows.length,
+    message: `Mensaje enviado a ${rows.length} usuario(s).` });
+});
 app.get("/api/admin/overview", requireUser, requireFounder, async (_req, res) => {
   const users = (await q("SELECT COUNT(*)::int AS n FROM users")).rows[0].n;
   const premium = (await q("SELECT COUNT(*)::int AS n FROM users WHERE premium_until>now()")).rows[0].n;

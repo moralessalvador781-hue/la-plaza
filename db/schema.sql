@@ -194,3 +194,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS location_updated_at TIMESTAMPTZ;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS colonia BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE stories ADD COLUMN IF NOT EXISTS colonia BOOLEAN NOT NULL DEFAULT FALSE;
 
+
+-- Mensaje a todos del fundador: llega como aviso y mensaje, pero NO abre
+-- respuesta. Solo escribe al fundador quien él acepte como amigo o a
+-- quien él escriba directamente (broadcast=FALSE).
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS broadcast BOOLEAN NOT NULL DEFAULT FALSE;

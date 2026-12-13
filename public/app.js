@@ -488,8 +488,10 @@ async function chatView() {
        : m.mediaId ? (String(m.mediaMime).startsWith("video")
          ? `<video class="post-media" src="/media/${m.mediaId}" controls playsinline></video>`
          : `<img class="post-media" src="/media/${m.mediaId}" alt="">`) : ""}</div>`).join("") +
-    `<div class="row"><input id="msgBody" placeholder="Escribe un mensaje">
-     <button onclick="sendMsg()">Enviar</button></div>`);
+    (d.canReply === false
+      ? `<div class="card muted">🔒 ${esc(chatWith.name)} puede enviarte mensajes, pero solo puedes responderle si te acepta como amigo o te escribe directamente.</div>`
+      : `<div class="row"><input id="msgBody" placeholder="Escribe un mensaje">
+     <button onclick="sendMsg()">Enviar</button></div>`));
 }
 window.sendMsg = async () => { try { await api(`/api/messages/${chatWith.id}`, { method: "POST",
   body: { body: document.getElementById("msgBody").value } }); render(); } catch (e) { alert(e.message); } };
@@ -887,7 +889,12 @@ window.logout = async () => { await api("/api/auth/logout", { method: "POST", bo
 async function loadAdmin() {
   const d = await api("/api/admin/overview");
   document.getElementById("admin").innerHTML =
-    `<p>Usuarios: <b>${d.users}</b> · Premium: <b>${d.premium}</b></p>
+    `<div class="card"><h3>📣 Mensaje a todos</h3>
+     <p class="muted">Les llega a todos los usuarios registrados como aviso y mensaje. No podrán responderte salvo que los aceptes como amigos o les escribas tú directamente.</p>
+     <textarea id="broadcastBody" rows="3" maxlength="2000" placeholder="Escribe tu mensaje para todos" style="width:100%"></textarea>
+     <button style="width:100%" onclick="sendBroadcast()">📣 Enviar a todos</button>
+     <div id="broadcastResult" class="muted"></div></div>
+     <p>Usuarios: <b>${d.users}</b> · Premium: <b>${d.premium}</b></p>
      <h3>Reportes abiertos (${d.reports.length})</h3>` +
     (d.reports.map(r => `<div class="card">${esc(r.target_type)} #${r.target_id} — ${esc(r.reason)}
       <div class="muted">Reportó ${esc(r.reporter_name)}</div>
@@ -914,6 +921,16 @@ async function loadAdmin() {
       `<p class="muted">$${p.amount_mxn} · ${esc(p.method)} · ${esc(p.email)} · ${new Date(p.created_at).toLocaleString("es-MX")}</p>`).join("");
 }
 window.resolveReport = async (id, action) => { await api(`/api/admin/reports/${id}/resolve`, { method: "POST", body: { action } }); render(); };
+window.sendBroadcast = async () => {
+  const body = document.getElementById("broadcastBody").value.trim();
+  if (!body) return alert("Escribe el mensaje para todos.");
+  if (!confirm("¿Enviar este mensaje a TODOS los usuarios registrados?")) return;
+  try { const d = await api("/api/admin/broadcast", { method: "POST", body: { body } });
+    document.getElementById("broadcastBody").value = "";
+    document.getElementById("broadcastResult").textContent = `✅ ${d.message}`;
+    alert(`✅ ${d.message}`);
+  } catch (e) { alert(e.message); }
+};
 
 render();
 

@@ -537,5 +537,44 @@ check("sección 🔥 La Colonia Hot dentro de La Plaza: noticias, gratis, agrega
   css7.includes("clamp(280px,46vw,400px)") && css7.includes(".cover-editor"));
 
 
+// ---------- 📣 Mensaje a todos del fundador + nadie le escribe sin aceptación ----------
+const bc1 = await register("broadcast1@test.mx", "Broadcast Uno");
+const bc2 = await register("broadcast2@test.mx", "Broadcast Dos");
+const bcDenied = await bc1.c(`/api/messages/${founderId}`, { method: "POST", body: { body: "hola fundador" } });
+check("sin aceptación no puede escribir al fundador", bcDenied.status === 403);
+const bcNotFounder = await bc1.c("/api/admin/broadcast", { method: "POST", body: { body: "spam" } });
+check("mensaje a todos solo el fundador", bcNotFounder.status === 403);
+const bcEmpty = await founderAgain("/api/admin/broadcast", { method: "POST", body: { body: "  " } });
+check("mensaje a todos vacío rechazado", bcEmpty.status === 400);
+const bcSend = await founderAgain("/api/admin/broadcast", { method: "POST",
+  body: { body: "📣 Aviso para toda La Plaza" } });
+check("fundador manda mensaje a todos", bcSend.status === 200 && bcSend.data.sent >= 2);
+for (const [who, u] of [["uno", bc1], ["dos", bc2]]) {
+  const chat = await u.c(`/api/messages/${founderId}`);
+  check(`mensaje a todos llega como mensaje (${who})`,
+    chat.data.messages.some(m => m.body.includes("Aviso para toda La Plaza") && m.broadcast === true));
+  check(`mensaje a todos no abre respuesta (${who})`, chat.data.canReply === false && chat.data.founderChat === true);
+  const alerts = await u.c("/api/notifications");
+  check(`mensaje a todos llega como aviso (${who})`,
+    alerts.data.notifications.some(n => n.kind === "broadcast" && n.body.includes("Aviso para toda La Plaza")));
+}
+const bcReplyDenied = await bc1.c(`/api/messages/${founderId}`, { method: "POST", body: { body: "respondo al aviso" } });
+check("responder al mensaje a todos sigue bloqueado", bcReplyDenied.status === 403);
+// Si el fundador le escribe directamente, ya puede responder
+await founderAgain(`/api/messages/${bc1.r2.data.user.id}`, { method: "POST", body: { body: "Te escribo yo directamente" } });
+const bcReplyOk = await bc1.c(`/api/messages/${founderId}`, { method: "POST", body: { body: "gracias por escribirme" } });
+check("a quien el fundador escribe directo sí puede responder", bcReplyOk.status === 200);
+// Si el fundador acepta la amistad, ya puede escribirle
+await bc2.c(`/api/friends/${founderId}/request`, { method: "POST", body: {} });
+const bc2Before = await bc2.c(`/api/messages/${founderId}`, { method: "POST", body: { body: "antes de aceptar" } });
+check("solicitud pendiente no basta para escribir al fundador", bc2Before.status === 403);
+await founderAgain(`/api/friends/${bc2.r2.data.user.id}/accept`, { method: "POST", body: {} });
+const bc2After = await bc2.c(`/api/messages/${founderId}`, { method: "POST", body: { body: "ya me aceptaste" } });
+check("quien el fundador acepta como amigo sí puede escribirle", bc2After.status === 200);
+const appJs8 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+check("panel del fundador: 📣 Mensaje a todos y chat sin respuesta bloqueado",
+  appJs8.includes("📣 Mensaje a todos") && appJs8.includes("sendBroadcast") &&
+  appJs8.includes("/api/admin/broadcast") && appJs8.includes("canReply"));
+
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);
