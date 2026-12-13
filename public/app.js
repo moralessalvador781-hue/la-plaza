@@ -1,8 +1,14 @@
 const app = document.getElementById("app");
 let me = null, view = "feed", lastPosts = {}, scope = "public", chatWith = null, groupOpen = null;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// Sesión guardada en el teléfono: token en localStorage + cookie de 90 días
+// (fundador ~10 años). Al registrarse entra directo y no se cierra al volver.
+const saveToken = t => { if (t) try { localStorage.setItem("plaza_token", t); } catch {} };
+const getToken = () => { try { return localStorage.getItem("plaza_token") || ""; } catch { return ""; } };
 async function api(path, opts = {}) {
-  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts,
+  const token = getToken();
+  const r = await fetch(path, { credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) }, ...opts,
     body: opts.body ? JSON.stringify(opts.body) : undefined });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(data.error || "Algo falló."), { data });
@@ -42,6 +48,26 @@ async function fileToDataUrl(file) {
   }
   return rawFileToDataUrl(file);
 }
+// ---------- Descargar la app (PWA instalable) ----------
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installPrompt = e; });
+window.addEventListener("appinstalled", () => { installPrompt = null; render(); });
+const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const installButton = () => isStandalone() ? "" :
+  `<div class="card center"><button style="width:100%" onclick="installApp()">📲 Descargar la app</button>
+   <p class="muted">Queda en tu teléfono con su icono, como cualquier app. Tu sesión queda guardada: entras directo, sin código cada vez.</p>
+   <div id="installSteps"></div></div>`;
+window.installApp = async () => {
+  if (installPrompt) { installPrompt.prompt(); const r = await installPrompt.userChoice; if (r.outcome === "accepted") installPrompt = null; return; }
+  const box = document.getElementById("installSteps");
+  if (box) box.innerHTML = isIOS()
+    ? `<p style="text-align:left">En iPhone es así de fácil:<br><br>
+       <b>1.</b> Toca <b>Compartir</b> ⬆️ (abajo en Safari)<br>
+       <b>2.</b> Toca <b>«Agregar a pantalla de inicio»</b> ➕<br>
+       <b>3.</b> Toca <b>Agregar</b> y listo: La Plaza queda con su icono en tu teléfono.</p>`
+    : `<p style="text-align:left">Toca el menú <b>⋮</b> de tu navegador y elige <b>«Instalar app»</b> o <b>«Agregar a pantalla de inicio»</b>. Queda con su icono en tu teléfono.</p>`;
+};
 function shell(inner) {
   app.innerHTML = `<div class="top"><div class="logo">La <span>Plaza</span></div>
     <div class="muted">${me ? esc(me.name) + (me.premium ? ' <span class="badge">PREMIUM</span>' : "") : "Solo 18+"}</div></div>
@@ -78,6 +104,7 @@ function loginView(msg = "") {
       prohibido contenido de menores, sin consentimiento o ilegal. Quien lo suba pierde su cuenta y se reporta.</span></label>
       <button style="width:100%" onclick="verify()">Entrar — 2 días gratis</button>
     </div></div>
+    ${installButton()}
     <p class="center muted"><a href="#" onclick="founderView();return false">Soy el fundador</a></p>`);
 }
 window.rulesView = async () => {
@@ -97,7 +124,7 @@ window.verify = async () => {
       email: document.getElementById("email").value, code: document.getElementById("code").value,
       name: document.getElementById("name").value, city: document.getElementById("city").value,
       birthDate: document.getElementById("birth").value, acceptRules: document.getElementById("rules").checked } });
-    me = d.user; view = "feed"; render();
+    saveToken(d.token); me = d.user; view = "feed"; render();
   } catch (e) { alert(e.message); }
 };
 window.founderView = () => shell(`<h2>Fundador</h2><div class="card">
@@ -108,9 +135,9 @@ window.founderView = () => shell(`<h2>Fundador</h2><div class="card">
   <input id="fpin" type="password" inputmode="numeric" placeholder="Crea tu PIN">
   <button class="ghost" style="width:100%" onclick="founderClaim()">Reclamar acceso total</button></div>
   <p class="center"><a href="#" onclick="render();return false">Volver</a></p>`);
-window.founderLogin = async () => { try { me = (await api("/api/founder/login", { method: "POST", body: { pin: document.getElementById("pin").value } })).user; render(); } catch (e) { alert(e.message); } };
-window.founderClaim = async () => { try { me = (await api("/api/founder/claim", { method: "POST", body: {
-  code: document.getElementById("fcode").value, email: document.getElementById("femail").value, pin: document.getElementById("fpin").value } })).user; render(); } catch (e) { alert(e.message); } };
+window.founderLogin = async () => { try { const d = await api("/api/founder/login", { method: "POST", body: { pin: document.getElementById("pin").value } }); saveToken(d.token); me = d.user; render(); } catch (e) { alert(e.message); } };
+window.founderClaim = async () => { try { const d = await api("/api/founder/claim", { method: "POST", body: {
+  code: document.getElementById("fcode").value, email: document.getElementById("femail").value, pin: document.getElementById("fpin").value } }); saveToken(d.token); me = d.user; render(); } catch (e) { alert(e.message); } };
 
 // ---------- Muro ----------
 const payGate = (id, p) => p && p.creatorId ? `<div class="covered">🔞 Solo suscriptores<br>
@@ -301,6 +328,7 @@ async function profileView() {
     <textarea id="pBio" placeholder="Tu bio">${esc(me.bio)}</textarea>
     <label class="muted">Foto de perfil</label><input id="pPhoto" type="file" accept="image/*">
     <button onclick="saveProfile()">Guardar</button></div>
+    ${installButton()}
     <div class="card"><h2>Premium: $69 al mes los primeros 3 meses, después $89</h2>
     <p class="muted">Contenido de adultos sin límite, insignia, historias destacadas y sin anuncios. ${prem.trial ? "Estás en tus 2 días gratis." : me.premium ? "Ya lo tienes activo." : ""}</p>
     ${prem.clabe ? `<p>Transferencia: <b>$${prem.price || 69}</b> a la CLABE <b>${esc(prem.clabe)}</b>, concepto solo <b>plaza</b>.</p>
@@ -322,7 +350,7 @@ window.saveProfile = async () => {
   me = (await api("/api/me")).user; alert("Guardado."); render();
 };
 window.payCard = async () => { const d = await api("/api/premium/checkout", { method: "POST", body: {} }); location.href = d.url; };
-window.logout = async () => { await api("/api/auth/logout", { method: "POST", body: {} }); me = null; render(); };
+window.logout = async () => { await api("/api/auth/logout", { method: "POST", body: {} }).catch(() => {}); try { localStorage.removeItem("plaza_token"); } catch {} me = null; render(); };
 async function loadAdmin() {
   const d = await api("/api/admin/overview");
   document.getElementById("admin").innerHTML =

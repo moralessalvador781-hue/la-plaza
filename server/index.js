@@ -102,7 +102,8 @@ app.get("/health", (_req, res) => res.json({ ok: true, app: "la-plaza" }));
 
 async function currentUser(req) {
   const cookie = req.headers.cookie || "";
-  const m = cookie.match(/plaza_session=([a-f0-9]+)/);
+  const m = cookie.match(/plaza_session=([a-f0-9]+)/) ||
+    String(req.headers.authorization || "").match(/^Bearer ([a-f0-9]+)$/);
   if (!m) return null;
   const r = await q(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=$1 AND s.expires_at>now()`, [hashToken(m[1])]);
@@ -122,6 +123,7 @@ async function startSession(res, userId, days = 90) {
   await q("INSERT INTO sessions (token_hash,user_id,expires_at) VALUES ($1,$2,now()+($3||' days')::interval)",
     [hashToken(token), userId, String(days)]);
   res.setHeader("Set-Cookie", `plaza_session=${token}; HttpOnly; Path=/; Max-Age=${days * 86400}; SameSite=Lax${isProd ? "; Secure" : ""}`);
+  return token;
 }
 const notIn = (ids) => `(${[...ids.map(Number).filter(Boolean), 0].join(",")})`;
 const blockedIds = async (uid) =>
@@ -151,7 +153,6 @@ app.post("/api/auth/verify", async (req, res) => {
     ORDER BY id DESC LIMIT 1`, [email]);
   const row = r.rows[0];
   if (!row || !verifySecret(code, row.code_hash)) return res.status(400).json({ error: "Código incorrecto o vencido." });
-  await q("UPDATE login_codes SET used=TRUE WHERE id=$1", [row.id]);
   let user = (await q("SELECT * FROM users WHERE email=$1", [email])).rows[0];
   if (!user) {
     // Registro nuevo: fecha de nacimiento y reglas, obligatorias.
@@ -167,11 +168,13 @@ app.post("/api/auth/verify", async (req, res) => {
     await notify(user.id, "premium", "Tienes 2 días gratis de Premium. Al terminar, $69 al mes los primeros 3 meses, después $89.");
   }
   if (user.suspended) return res.status(403).json({ error: "Tu cuenta está suspendida." });
-  await startSession(res, user.id, user.is_founder ? 3650 : 90);
-  res.json({ ok: true, user: pubUser(user) });
+  await q("UPDATE login_codes SET used=TRUE WHERE id=$1", [row.id]);
+  const token = await startSession(res, user.id, user.is_founder ? 3650 : 90);
+  res.json({ ok: true, token, user: pubUser(user) });
 });
 app.post("/api/auth/logout", requireUser, async (req, res) => {
-  const m = (req.headers.cookie || "").match(/plaza_session=([a-f0-9]+)/);
+  const m = (req.headers.cookie || "").match(/plaza_session=([a-f0-9]+)/) ||
+    String(req.headers.authorization || "").match(/^Bearer ([a-f0-9]+)$/);
   if (m) await q("DELETE FROM sessions WHERE token_hash=$1", [hashToken(m[1])]);
   res.setHeader("Set-Cookie", "plaza_session=; HttpOnly; Path=/; Max-Age=0");
   res.json({ ok: true });
@@ -198,8 +201,8 @@ app.post("/api/founder/claim", async (req, res) => {
   await q("UPDATE users SET is_founder=TRUE, suspended=FALSE WHERE id=$1", [user.id]);
   await q(`INSERT INTO settings (key,value) VALUES ('founder_pin',$1)
     ON CONFLICT (key) DO UPDATE SET value=$1`, [hashSecret(pin)]);
-  await startSession(res, user.id, 3650);
-  res.json({ ok: true, user: pubUser({ ...user, is_founder: true }) });
+  const token = await startSession(res, user.id, 3650);
+  res.json({ ok: true, token, user: pubUser({ ...user, is_founder: true }) });
 });
 app.post("/api/founder/login", async (req, res) => {
   const row = (await q("SELECT value FROM settings WHERE key='founder_pin'")).rows[0];
@@ -207,8 +210,8 @@ app.post("/api/founder/login", async (req, res) => {
     return res.status(403).json({ error: "PIN incorrecto." });
   const user = (await q("SELECT * FROM users WHERE is_founder=TRUE ORDER BY id LIMIT 1")).rows[0];
   if (!user) return res.status(404).json({ error: "Fundador no reclamado." });
-  await startSession(res, user.id, 3650);
-  res.json({ ok: true, user: pubUser(user) });
+  const token = await startSession(res, user.id, 3650);
+  res.json({ ok: true, token, user: pubUser(user) });
 });
 
 // ---------- Media (foto/video, con marca de adultos) ----------
@@ -1353,10 +1356,19 @@ app.get("/api/rules", (_req, res) => res.json({ rules: [
 ] }));
 
 // ---------- PWA + estáticos ----------
+const ICONS = { 192: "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", 512: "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i9ZUPjdVtKaLI4fy6YP59P585mCeuXKHY54AUDIT49nHXjfV7ymgCur9HgCA/hAAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKAEACAoAQAISgAAghIAgKBqV1042e8ZAOgDRwAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAEJQAAQQkAQFACABCUAAAE9b9c16HFuUG26wAAAABJRU5ErkJggg==", 180: "iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAAFg0lEQVR4nO3dW4hUdQDH8f+Z+8zu7G5Wgleyh1jLjPShkJUkCSMqgiIysYh8kyB6qIcWgwgrokdfgqgHhU0IzPRBKgoVKsytNdGQ0jVdi7XZRmfGuZ1LDz7kgz/XOWduZ/b7ed3dOf85fPnPf875z6w1uiZngOuJdHoA6F7EAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkixTg/Ap5HnUxu2Zlp6CNc1ds1zaqZe8Up5rzDjFnPuzJQ7fca5eMbJnXc8r6XH77ywxtEGkYhJpCyTMukBa2C+WWCi1/60XPDOTtQnf7ZPHKz9e8Ht1CBbijh8Smet4ZHE8Eji0VcyUyftiQO18f3V6pWemkyIowkWLY8tWh57eEv6yBfVw7vKVy71SCIsSJsm1W+t3ZR69bOhB55ORXrivPbEk+gm6az1+GuZl3cMDMwP/bkN/RPoTktXxrZ+Onjn6ninBxIIcbRKZtDa/GF2eCTR6YH4RxwtFIubjdv773owrPMHcbRWJGqefbt//rLo7L/afYij5ZJ91nPv9MdCOH0QRzvcfkd03UvpTo+iYcTRJiOb0kMLQna2Qzbc8IrGzEObQzZ5zMXL5+8/mS/mbnSrLJ6y0lkrM2gtGo4tuTe2fG0iM2gFP+79jyW//uhKKR+ai+vMHNdRr3iXL7p//+4c3Vfd827pg6fye94rFW7Y082Ixs2K9cmmjLA9iGN2ds07+mV1xwuXTv1QD/hQKx8J0zUx4rhZpby36/XCH0cC9bH4nlgy04RXqPYgjga4jhkbLV6a9v/6EomYJStCs84jjsZUit53n5SDPMLiu4mjd43vrwbZzjNvcWjOeWgG2j1cx5w+6n/lMW9haO6zEIcfk7/Yvv+2bx4L0p5W+Mf/mjSRIo6eVsr7jyNOHL3NmhunbW48y2brG/R/3upl7q30tOxt/s9brUIcPW3ZKv8Xsoo54uhd0bhZtsr/pr+ZC04TB9NSxNGw1U8k01n/7zhmpkLzqWviaEw6a617MdCGrvMn/F9AazPiaEA0ZjZu7w+yGnVdc+54aOIIzR3Cjuu7JfLMtr4gqw1jzLnjdi08b2WJY3bxpHXfhsT6Len+W4NOtMe+qjZlSO1BHNcRT1qprNU3ZC0cji1t3gZjp26Of1ML/jhtMxfjeGPvUEeOG3AjSPuxIG0TxzYHdwbaQtZ+xNEmh3eV83+F5grHVcTRDhfPOgF3nnYEcbRcteSNvVm0g37kpQOIo7Vcx+x+qzh9JjT3U65FHC1k183YaPHU9yGcNIwxc/OtbHuUL3tjo8Ug+9Q7jjha4s9f7d3bAn02rhsQR5OVC963H5d//LzihjsMY4ijiSpF76e91UM7e+frrYmjCaZ+sycO1Mb38cX4MMYYUyl6kxP25Hj95KFaiDZ3NYQ4JNc1Ts2z68aueqW8V8y5hRl3ZsqdPu1MX/1nPL2ZxP/mYhyzficYruIiGCTigEQckIgDEnFAIg5IxAGJOCARByTigEQckIgDEnFAIg5IxAGJOCARByTigEQckIgDEnFAIg5IxAGJOCARByRrdE2u02NAl2LmgEQckIgDEnFAIg5IxAGJOCARByTigEQckIgDEnFAIg5IxAGJOCARByTigEQckIgDEnFAIg5IxAGJOCARByTigEQckIgDEnFAIg5IxAGJOCARByTigEQckIgDEnFAIg5IxAGJOCARByTigEQckIgDEnFAIg5IxAGJOCARByTigEQckIgDEnFAIg5I/wFQKl0bEyVIIQAAAABJRU5ErkJggg==" };
+app.get("/icon-:size.png", (req, res) => {
+  const b64 = ICONS[req.params.size]; if (!b64) return res.status(404).end();
+  res.setHeader("Content-Type", "image/png"); res.setHeader("Cache-Control", "public, max-age=604800");
+  res.send(Buffer.from(b64, "base64"));
+});
 app.get("/manifest.webmanifest", (_req, res) => res.json({
-  name: "La Plaza", short_name: "La Plaza", start_url: "/", display: "standalone",
-  background_color: "#0f1115", theme_color: "#0f1115",
-  icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }] }));
+  name: "La Plaza", short_name: "La Plaza", start_url: "/", scope: "/", display: "standalone",
+  background_color: "#0f1115", theme_color: "#7c3aed", lang: "es", dir: "ltr",
+  description: "La red social de los adultos: muro, citas, swingers y creadoras. Solo 18+.",
+  icons: [{ src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" }] }));
 const publicDir = path.join(__dirname, "..", "public");
 if (existsSync(publicDir)) app.use(express.static(publicDir));
 app.get("*", (_req, res) => res.sendFile(path.join(publicDir, "index.html")));

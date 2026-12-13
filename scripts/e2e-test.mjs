@@ -18,7 +18,7 @@ async function register(email, name, birthDate = "1995-05-05", keepTrial = false
   const r1 = await c("/api/auth/request-code", { method: "POST", body: { email } });
   const r2 = await c("/api/auth/verify", { method: "POST",
     body: { email, code: r1.data.devCode, name, city: "Cancún", birthDate, acceptRules: true } });
-  // La prueba de 2 días gratis hace Premium a todo nuevo: para probar el modo
+  // La prueba de 2 días gratis hace Premium a todo recien: para probar el modo
   // gratis, el fundador la vence de inmediato salvo que se pida conservarla.
   if (founderClient && r2.data.user && !keepTrial)
     await founderClient(`/api/admin/users/${r2.data.user.id}/expire-trial`, { method: "POST", body: {} });
@@ -153,7 +153,7 @@ check("suscripción concepto único plaza+código", sub.status === 200 && sub.da
 // Confirmación manual del fundador simula el SPEI detectado
 const overview1 = await founder("/api/admin/overview");
 check("panel fundador ve creadora", overview1.data.creatorBalances?.some(c => c.userId === sofiaId));
-// buscar intent vía nuevo subscribe no; confirmar por barrido no disponible: usar endpoint admin con id 1
+// buscar intent vía recien subscribe no; confirmar por barrido no disponible: usar endpoint admin con id 1
 const confirm = await founder("/api/admin/intents/1/confirm", { method: "POST", body: {} });
 check("pago confirmado activa suscripción", confirm.status === 200 && confirm.data.ok === true);
 fanFeed = await fan.c("/api/feed");
@@ -228,20 +228,20 @@ const rewindPrem = await luis.c("/api/dating/rewind", { method: "POST", body: {}
 check("retroceder Premium ok", rewindPrem.status === 200);
 
 // ---------- Prueba gratis 2 días + promo $69 x3 meses ----------
-const nuevo = await register("nuevo@test.mx", "Nuevo", "1995-05-05", true);
-const nuevoPrem = await nuevo.c("/api/premium");
+const recien = await register("recien@test.mx", "Nuevo", "1995-05-05", true);
+const nuevoPrem = await recien.c("/api/premium");
 check("2 días gratis al registrarse, sin pagar", nuevoPrem.data.premium === true && nuevoPrem.data.trial === true && nuevoPrem.data.price === 69);
-const nuevoFeed = await nuevo.c("/api/feed");
+const nuevoFeed = await recien.c("/api/feed");
 check("en prueba ve adultos sin límite", nuevoFeed.data.posts.find(p => p.id === adultPost.data.id)?.body === "solo adultos");
-await founderClient(`/api/admin/users/${nuevo.r2.data.user.id}/expire-trial`, { method: "POST", body: {} });
-const trasPrueba = await nuevo.c("/api/premium");
+await founderClient(`/api/admin/users/${recien.r2.data.user.id}/expire-trial`, { method: "POST", body: {} });
+const trasPrueba = await recien.c("/api/premium");
 check("al vencer la prueba se corta solo", trasPrueba.data.premium === false && trasPrueba.data.price === 69);
 for (let i = 1; i <= 3; i++) {
   await fetch(BASE + "/webhooks/stripe", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ type: "checkout.session.completed", data: { object: { id: "promo-" + i,
-      payment_status: "paid", amount_total: 7600, customer_email: "nuevo@test.mx",
-      metadata: { app: "la-plaza", user_id: String(nuevo.r2.data.user.id) } } } }) });
-  const pr = await nuevo.c("/api/premium");
+      payment_status: "paid", amount_total: 7600, customer_email: "recien@test.mx",
+      metadata: { app: "la-plaza", user_id: String(recien.r2.data.user.id) } } } }) });
+  const pr = await recien.c("/api/premium");
   check(`mes pagado ${i}: ${i < 3 ? "sigue promo $69" : "pasa a $89"}`,
     pr.data.premium === true && pr.data.price === (i < 3 ? 69 : 89));
 }
@@ -298,6 +298,28 @@ const sReport = await pareja.c("/api/reports", { method: "POST",
 check("reportar en swingers", sReport.status === 200);
 const appJs2 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
 check("cliente muestra Swingers y 2 días gratis", appJs2.includes("🔥 Swingers") && appJs2.includes("2 días gratis"));
+
+// ---------- PWA descargable + sesión que no se cierra ----------
+const manifest = await fetch(BASE + "/manifest.webmanifest").then(r => r.json()).catch(() => ({}));
+check("manifest La Plaza standalone con iconos 192/512", manifest.name === "La Plaza" && manifest.display === "standalone" &&
+  manifest.icons?.some(i => i.sizes === "192x192") && manifest.icons?.some(i => i.sizes === "512x512"));
+const icon192 = await fetch(BASE + "/icon-192.png");
+check("icono 192 PNG", icon192.status === 200 && (icon192.headers.get("content-type") || "").includes("image/png"));
+const appJs3 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+check("botón Descargar la app + pasos iPhone", appJs3.includes("Descargar la app") && appJs3.includes("Agregar a pantalla de inicio") && appJs3.includes("beforeinstallprompt"));
+check("sesión guardada en el teléfono (localStorage)", appJs3.includes('localStorage.setItem("plaza_token"'));
+// Registro: si falta un dato, el código NO se quema; al completar entra directo
+const recien2 = await client();
+const nc = await recien2("/api/auth/request-code", { method: "POST", body: { email: "recien2@test.mx" } });
+const sinDatos = await recien2("/api/auth/verify", { method: "POST", body: { email: "recien2@test.mx", code: nc.data.devCode } });
+check("registro incompleto pide datos sin quemar el código", sinDatos.status === 400 && sinDatos.data.needProfile === true);
+const conDatos = await recien2("/api/auth/verify", { method: "POST",
+  body: { email: "recien2@test.mx", code: nc.data.devCode, name: "Nuevo", city: "Cancún", birthDate: "1999-01-01", acceptRules: true } });
+check("al registrarse entra directo con token de sesión", conDatos.status === 200 && !!conDatos.data.token);
+const meToken = await fetch(BASE + "/api/me", { headers: { Authorization: "Bearer " + conDatos.data.token } });
+check("sigue adentro al volver (token guardado, sin código)", meToken.status === 200);
+const meCookie = await recien2("/api/me");
+check("sigue adentro con cookie de larga duración", meCookie.status === 200);
 
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);
