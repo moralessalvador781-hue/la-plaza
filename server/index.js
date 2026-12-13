@@ -68,6 +68,32 @@ const creatorCode = () => Array.from({length:4},()=>"ABCDEFGHJKLMNPQRSTUVWXYZ234
 const clean = (s, max = 2000) => String(s ?? "").trim().slice(0, max);
 const pubUser = (u) => u && ({ id: u.id, name: u.name, city: u.city, bio: u.bio, photoMediaId: u.photo_media_id,
   premium: isPremium(u), founder: !!u.is_founder });
+// Salvador, como fundador/dueño, tiene cuenta de creador gratis y verificada
+// automáticamente: sin identificación, sin pago y sin comisión (100% para él).
+async function ensureFounderCreator(user) {
+  if (!user?.id) return null;
+  const founder = user.is_founder ? user :
+    (await q("SELECT * FROM users WHERE id=$1 AND is_founder=TRUE", [user.id])).rows[0];
+  if (!founder) return null;
+  let c = (await q("SELECT * FROM creators WHERE user_id=$1", [founder.id])).rows[0];
+  if (c) {
+    if (c.verification_status !== "approved")
+      c = (await q(`UPDATE creators SET verification_status='approved', verified_at=COALESCE(verified_at,now())
+        WHERE user_id=$1 RETURNING *`, [founder.id])).rows[0];
+    return c;
+  }
+  for (let i = 0; i < 10 && !c; i++) {
+    try {
+      c = (await q(`INSERT INTO creators (user_id,code,price_mxn,bio,verification_status,verified_at)
+        VALUES ($1,$2,99,'Cuenta oficial del fundador de La Plaza.','approved',now()) RETURNING *`,
+        [founder.id, creatorCode()])).rows[0];
+    } catch { /* código repetido: reintenta */ }
+  }
+  return c;
+}
+// Si la cuenta de fundador ya existía antes de esta función, se crea sola al arrancar.
+for (const founder of (await q("SELECT * FROM users WHERE is_founder=TRUE")).rows)
+  await ensureFounderCreator(founder);
 
 // ---------- Correo (Brevo) ----------
 async function sendEmail(to, subject, text) {
@@ -169,6 +195,7 @@ app.post("/api/auth/verify", async (req, res) => {
   }
   if (user.suspended) return res.status(403).json({ error: "Tu cuenta está suspendida." });
   await q("UPDATE login_codes SET used=TRUE WHERE id=$1", [row.id]);
+  await ensureFounderCreator(user);
   const token = await startSession(res, user.id, user.is_founder ? 3650 : 90);
   res.json({ ok: true, token, user: pubUser(user) });
 });
@@ -179,8 +206,8 @@ app.post("/api/auth/logout", requireUser, async (req, res) => {
   res.setHeader("Set-Cookie", "plaza_session=; HttpOnly; Path=/; Max-Age=0");
   res.json({ ok: true });
 });
-app.get("/api/me", requireUser, (req, res) => res.json({ user: pubUser(req.user),
-  ...priceFor(req.user), priceLater: PRICE, priceText: PRICE_TEXT, trialDays: TRIAL_DAYS, concept: CONCEPT }));
+app.get("/api/me", requireUser, async (req, res) => { await ensureFounderCreator(req.user); res.json({ user: pubUser(req.user),
+  ...priceFor(req.user), priceLater: PRICE, priceText: PRICE_TEXT, trialDays: TRIAL_DAYS, concept: CONCEPT }); });
 app.post("/api/me", requireUser, async (req, res) => {
   const u = (await q(`UPDATE users SET name=CASE WHEN $2='' THEN name ELSE $2 END, city=$3, bio=$4
     WHERE id=$1 RETURNING *`,
@@ -201,6 +228,7 @@ app.post("/api/founder/claim", async (req, res) => {
   await q("UPDATE users SET is_founder=TRUE, suspended=FALSE WHERE id=$1", [user.id]);
   await q(`INSERT INTO settings (key,value) VALUES ('founder_pin',$1)
     ON CONFLICT (key) DO UPDATE SET value=$1`, [hashSecret(pin)]);
+  await ensureFounderCreator({ ...user, is_founder: true });
   const token = await startSession(res, user.id, 3650);
   res.json({ ok: true, token, user: pubUser({ ...user, is_founder: true }) });
 });
@@ -210,6 +238,7 @@ app.post("/api/founder/login", async (req, res) => {
     return res.status(403).json({ error: "PIN incorrecto." });
   const user = (await q("SELECT * FROM users WHERE is_founder=TRUE ORDER BY id LIMIT 1")).rows[0];
   if (!user) return res.status(404).json({ error: "Fundador no reclamado." });
+  await ensureFounderCreator(user);
   const token = await startSession(res, user.id, 3650);
   res.json({ ok: true, token, user: pubUser(user) });
 });
@@ -568,7 +597,9 @@ app.get("/api/push/key", (_req, res) => res.json({ vapidPublicKey: VAPID_PUB }))
 // ---------- Creadoras (comisión 15% Salvador / 85% creadora) ----------
 const creatorView = (c, extra = {}) => ({ userId: c.user_id, name: c.name, city: c.city,
   photoMediaId: c.photo_media_id, code: c.code, price: c.price_mxn, bio: c.bio || c.user_bio || "",
-  verified: c.verification_status === "approved", status: c.verification_status, ...extra });
+  verified: c.verification_status === "approved", status: c.verification_status,
+  founder: !!c.is_founder, commissionPercent: c.is_founder ? 0 : 15,
+  creatorPercent: c.is_founder ? 100 : 85, ...extra });
 async function creatorBalance(creatorId) {
   const earned = (await q("SELECT COALESCE(SUM(net_mxn),0)::int AS n FROM creator_payments WHERE creator_id=$1", [creatorId])).rows[0].n;
   const paid = (await q("SELECT COALESCE(SUM(amount_mxn),0)::int AS n FROM creator_payout_requests WHERE creator_id=$1 AND status='paid'", [creatorId])).rows[0].n;
@@ -588,7 +619,9 @@ async function makeIntent(creator, payerId, kind, amount, messageId = null) {
 }
 async function confirmCreatorIntent(intent, reference) {
   if (intent.status === "paid") return false;
-  const { commission, net } = splitMoney(intent.amount_mxn);
+  const creatorUser = (await q("SELECT is_founder FROM users WHERE id=$1", [intent.creator_id])).rows[0];
+  const { commission, net } = creatorUser?.is_founder
+    ? { commission: 0, net: intent.amount_mxn } : splitMoney(intent.amount_mxn);
   const inserted = await q(`INSERT INTO creator_payments (creator_id,payer_id,kind,gross_mxn,commission_mxn,net_mxn,reference)
     VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (reference) DO NOTHING RETURNING id`,
     [intent.creator_id, intent.payer_id, intent.kind, intent.amount_mxn, commission, net, reference]);
@@ -607,12 +640,12 @@ async function confirmCreatorIntent(intent, reference) {
       [intent.message_id, intent.payer_id]);
     await notify(intent.payer_id, "creator", "Tu mensaje pagado quedó desbloqueado.");
   }
-  await notify(intent.creator_id, "creator", `Nuevo pago de $${intent.amount_mxn}: tu parte es $${net} (85%).`);
+  await notify(intent.creator_id, "creator", `Nuevo pago de $${intent.amount_mxn}: tu parte es $${net} (${creatorUser?.is_founder ? "100%, sin comisión" : "85%"}).`);
   return true;
 }
 app.get("/api/creators", requireUser, async (req, res) => {
   const blocked = await blockedIds(req.user.id);
-  const rows = (await q(`SELECT c.*, u.name, u.city, u.bio AS user_bio, u.photo_media_id,
+  const rows = (await q(`SELECT c.*, u.name, u.city, u.bio AS user_bio, u.photo_media_id, u.is_founder,
       (cs.id IS NOT NULL) AS subscribed, cs.expires_at AS sub_until
     FROM creators c JOIN users u ON u.id=c.user_id
     LEFT JOIN creator_subscriptions cs ON cs.creator_id=c.user_id AND cs.subscriber_id=$1 AND cs.expires_at>now()
@@ -624,7 +657,8 @@ app.get("/api/creators", requireUser, async (req, res) => {
     commissionPercent: 15, creatorPercent: 85 });
 });
 app.get("/api/creators/me", requireUser, async (req, res) => {
-  const c = (await q(`SELECT c.*, u.name, u.city, u.bio AS user_bio, u.photo_media_id
+  await ensureFounderCreator(req.user);
+  const c = (await q(`SELECT c.*, u.name, u.city, u.bio AS user_bio, u.photo_media_id, u.is_founder
     FROM creators c JOIN users u ON u.id=c.user_id WHERE c.user_id=$1`, [req.user.id])).rows[0];
   if (!c) return res.json({ creator: null });
   const balance = await creatorBalance(req.user.id);
@@ -637,6 +671,11 @@ app.get("/api/creators/me", requireUser, async (req, res) => {
 });
 app.post("/api/creators/apply", requireUser, async (req, res) => {
   try {
+    if (req.user.is_founder) {
+      const c = await ensureFounderCreator(req.user);
+      return res.json({ ok: true, status: "approved", code: c.code,
+        message: "Tu cuenta de creador de fundador ya está activa y verificada, gratis y sin comisión." });
+    }
     const birth = clean(req.body.birthDate, 10);
     if (!birth || ageOf(birth) < 18) return res.status(403).json({ error: "Solo mayores de 18 años pueden ser creadoras." });
     if (!req.body.idDataUrl || !req.body.selfieDataUrl)
@@ -685,6 +724,8 @@ app.post("/api/creators/:id/subscribe", requireUser, async (req, res) => {
 app.post("/api/creators/me/payout", requireUser, async (req, res) => {
   const c = (await q("SELECT * FROM creators WHERE user_id=$1", [req.user.id])).rows[0];
   if (!c) return res.status(404).json({ error: "Todavía no eres creadora." });
+  if (req.user.is_founder)
+    return res.json({ ok: true, amount: 0, message: "Eres el fundador: tus ventas ya llegan a tu cuenta y son 100% para ti, sin comisión ni pago por pedir." });
   const clabe = clean(req.body.clabe, 18) || c.clabe;
   if (!/^\d{18}$/.test(clabe)) return res.status(400).json({ error: "Pon tu CLABE de 18 dígitos para pagarte." });
   const balance = await creatorBalance(req.user.id);

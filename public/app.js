@@ -180,7 +180,7 @@ async function feedView() {
     <div class="card"><textarea id="postBody" rows="3" placeholder="¿Qué quieres compartir, ${esc(me.name)}?"></textarea>
       <input id="postFile" type="file" accept="image/*,video/*">
       <label class="check"><input type="checkbox" id="postAdult"><span>🔞 Es contenido de adultos (va tapado: gratis ven 1 segundo una vez, Premium sin límite)</span></label>
-      <label class="check"><input type="checkbox" id="postCreator"><span>💎 Solo para mis suscriptores (creadoras verificadas: tú recibes 85%)</span></label>
+      <label class="check"><input type="checkbox" id="postCreator"><span>💎 Solo para mis suscriptores (${me.founder ? "fundador: recibes el 100%, sin comisión" : "creadoras verificadas: tú recibes 85%"})</span></label>
       <div class="row"><button class="grow" onclick="publish()">Publicar</button>
       <button class="ghost" onclick="publishStory()">Historia 24 h</button></div></div>
     <div class="row"><button class="${scope === "public" ? "" : "ghost"} small" onclick="scope='public';render()">Muro público</button>
@@ -336,7 +336,10 @@ async function profileView() {
     ${prem.cardAvailable ? `<button onclick="payCard()">Pagar con tarjeta $${prem.priceCard || 76}</button>` : ""}
     ${prem.stripeLink ? `<p><a href="${esc(prem.stripeLink)}">Pagar con tarjeta</a></p>` : ""}
     <p class="muted">Al detectarse tu pago se activa solo. Al vencer sin pago, se corta de inmediato.</p></div>
-    ${me.founder ? `<div class="card"><h2>Panel del fundador</h2><div id="admin">Cargando…</div></div>` : ""}
+    ${me.founder ? `<div class="card"><h2>💎 Mi cuenta de creador</h2>
+      <p class="muted">Activa y verificada gratis como fundador. Publica contenido para tus suscriptores, cambia tu precio y ve tus ingresos: recibes el <b>100%</b>, sin comisión.</p>
+      <button style="width:100%" onclick="go('creators')">Mi cuenta de creador</button></div>
+      <div class="card"><h2>Panel del fundador</h2><div id="admin">Cargando…</div></div>` : ""}
     <p class="center muted">Solo mayores de 18 años · <a href="#" onclick="rulesView();return false">Reglas</a></p>
     <button class="ghost" onclick="logout()">Cerrar sesión</button>`);
   if (me.founder) loadAdmin();
@@ -390,7 +393,7 @@ async function creatorsView() {
   shell(`<h2>🔞 Creadoras</h2>
     <p class="muted">Suscríbete a tu creadora favorita. Ella recibe el <b>85%</b> de cada pago; La Plaza se queda 15% (OnlyFans cobra 20%). Vista previa de 1 segundo gratis, una sola vez.</p>
     ${d.creators.map(c => `<div class="card row">${avatar(c.name, c.photoMediaId)}
-      <div class="grow"><b>${esc(c.name)}</b> <span class="badge">CREADORA ✓</span>
+      <div class="grow"><b>${esc(c.name)}</b> <span class="badge">${c.founder ? "FUNDADOR ✓" : "CREADORA ✓"}</span>
       <div class="muted">${esc(c.city)} · ${c.subscribers} suscriptores</div><div>${esc(c.bio)}</div></div>
       ${c.userId === me.id ? '<span class="muted">Eres tú</span>'
         : c.subscribed ? '<span class="badge">SUSCRITO</span>'
@@ -412,15 +415,15 @@ function creatorApplyHtml() {
 }
 function creatorPanelHtml(mine) {
   const c = mine.creator, b = mine.balance;
-  return `<div class="card"><h2>💎 Mi panel de creadora</h2>
-    <p>Estado: <b>${c.verified ? "Verificada ✓ ya puedes publicar para suscriptores" : "En revisión: el fundador está verificando tu edad"}</b></p>
-    <p>Suscriptores activos: <b>${mine.subscribers.length}</b> · Ganado (tu 85%): <b>$${b.earned}</b> ·
-    Pagado: $${b.paid} · En espera: $${b.pending} · <b>Saldo por cobrar: $${b.available}</b></p>
+  return `<div class="card"><h2>💎 ${c.founder ? "Mi cuenta de creador" : "Mi panel de creadora"}</h2>
+    <p>Estado: <b>${c.founder ? "Activa y verificada ✓ gratis como fundador, sin comisión: recibes el 100%" : c.verified ? "Verificada ✓ ya puedes publicar para suscriptores" : "En revisión: el fundador está verificando tu edad"}</b></p>
+    <p>Suscriptores activos: <b>${mine.subscribers.length}</b> · Ganado (${c.founder ? "tu 100%" : "tu 85%"}): <b>$${b.earned}</b>${c.founder ? "" : ` ·
+    Pagado: $${b.paid} · En espera: $${b.pending} · <b>Saldo por cobrar: $${b.available}</b>`}</p>
     <input id="crPrice2" type="number" min="89" value="${c.price}" placeholder="Precio mensual">
     <input id="crBio2" value="${esc(c.bio)}" placeholder="Bio">
-    <input id="crClabe2" inputmode="numeric" maxlength="18" value="${esc(c.clabe || "")}" placeholder="Tu CLABE (18 dígitos)">
-    <div class="row"><button class="grow" onclick="saveCreator()">Guardar</button>
-    <button class="grow" onclick="requestPayout()">Pedir mi pago $${b.available}</button></div>
+    ${c.founder ? "" : `<input id="crClabe2" inputmode="numeric" maxlength="18" value="${esc(c.clabe || "")}" placeholder="Tu CLABE (18 dígitos)">`}
+    <div class="row"><button class="grow" onclick="saveCreator()">Guardar precio</button>
+    ${c.founder ? `<button class="grow" onclick="go('feed')">Publicar contenido</button>` : `<button class="grow" onclick="requestPayout()">Pedir mi pago $${b.available}</button>`}</div>
     <p class="muted">Publica desde el Muro marcando «Solo para mis suscriptores».</p>
     <h3>Mensaje pagado 🔞</h3>
     <input id="ppvTo" type="number" placeholder="ID del suscriptor">
@@ -442,9 +445,9 @@ window.applyCreator = async () => {
 };
 window.saveCreator = async () => { try { await api("/api/creators/me", { method: "POST", body: {
   price: Number(document.getElementById("crPrice2").value), bio: document.getElementById("crBio2").value,
-  clabe: document.getElementById("crClabe2").value } }); alert("Guardado."); render(); } catch (e) { alert(e.message); } };
+  clabe: document.getElementById("crClabe2")?.value || "" } }); alert("Guardado."); render(); } catch (e) { alert(e.message); } };
 window.requestPayout = async () => { try { const d = await api("/api/creators/me/payout", { method: "POST",
-  body: { clabe: document.getElementById("crClabe2").value } }); alert(d.message); render(); } catch (e) { alert(e.message); } };
+  body: { clabe: document.getElementById("crClabe2")?.value || "" } }); alert(d.message); render(); } catch (e) { alert(e.message); } };
 window.sendPpv = async () => { try { const f = document.getElementById("ppvFile").files[0];
   await api("/api/creators/me/ppv", { method: "POST", body: { recipientId: Number(document.getElementById("ppvTo").value),
     price: Number(document.getElementById("ppvPrice").value), dataUrl: f ? await fileToDataUrl(f) : null } });

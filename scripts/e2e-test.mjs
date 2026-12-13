@@ -321,5 +321,30 @@ check("sigue adentro al volver (token guardado, sin código)", meToken.status ==
 const meCookie = await recien2("/api/me");
 check("sigue adentro con cookie de larga duración", meCookie.status === 200);
 
+// ---------- Cuenta de creador del fundador: gratis, verificada, 100% ----------
+const founderAgain = await client();
+const founderLogin2 = await founderAgain("/api/founder/login", { method: "POST", body: { pin: "1234" } });
+const founderId = founderLogin2.data.user.id;
+const founderCreator = await founderAgain("/api/creators/me");
+check("fundador tiene cuenta de creador automática verificada a $99",
+  founderCreator.data.creator?.verified === true && founderCreator.data.creator?.price === 99 &&
+  founderCreator.data.creator?.founder === true && founderCreator.data.creator?.creatorPercent === 100);
+const founderApply = await founderAgain("/api/creators/apply", { method: "POST", body: {} });
+check("fundador no necesita identificación ni pago para vender", founderApply.status === 200 && founderApply.data.status === "approved");
+const founderPost = await founderAgain("/api/posts", { method: "POST",
+  body: { body: "contenido del fundador", creatorOnly: true, dataUrl: png } });
+check("fundador publica para suscriptores", founderPost.status === 200);
+const founderSub = await fan.c(`/api/creators/${founderId}/subscribe`, { method: "POST", body: {} });
+check("suscripción al fundador $99", founderSub.status === 200 && founderSub.data.amount === 99);
+await founderAgain("/api/admin/intents/3/confirm", { method: "POST", body: {} });
+const founderMine = await founderAgain("/api/creators/me");
+check("fundador recibe 100% sin comisión ($99 → $99)",
+  founderMine.data.balance.earned === 99 && founderMine.data.payments[0]?.commission_mxn === 0 &&
+  founderMine.data.payments[0]?.net_mxn === 99 && founderMine.data.subscribers.length === 1);
+const founderPayout = await founderAgain("/api/creators/me/payout", { method: "POST", body: {} });
+check("fundador no pide pago: ya es su dinero", founderPayout.status === 200 && founderPayout.data.amount === 0);
+const appJs4 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+check("botón Mi cuenta de creador para el fundador", appJs4.includes("Mi cuenta de creador") && appJs4.includes("sin comisión: recibes el 100%"));
+
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);
