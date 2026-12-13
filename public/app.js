@@ -29,7 +29,8 @@ async function render() {
 // ---------- Entrada / registro 18+ ----------
 function loginView(msg = "") {
   shell(`<h1>La Plaza</h1><p>La red social de los adultos. Publica, haz amigos, únete a grupos y chatea.
-    Sin la censura de las demás: el contenido de adultos va marcado y tapado, y solo lo ven mayores de 18 que lo activen.</p>
+    Sin la censura de las demás: el contenido de adultos va marcado y tapado; lo ves 1 segundo gratis y con Premium sin límite.</p>
+    <p class="muted">Solo mayores de 18 años · <a href="#" onclick="rulesView();return false">Reglas</a></p>
     ${msg ? `<div class="error">${esc(msg)}</div>` : ""}
     <div class="card"><h2>Entrar o registrarte</h2>
     <input id="email" type="email" placeholder="Tu correo" autocomplete="email">
@@ -44,11 +45,14 @@ function loginView(msg = "") {
       prohibido contenido de menores, sin consentimiento o ilegal. Quien lo suba pierde su cuenta y se reporta.</span></label>
       <button style="width:100%" onclick="verify()">Entrar</button>
     </div></div>
-    <div class="card"><h2>Reglas claras</h2><div id="rulesList" class="muted">Cargando…</div></div>
     <p class="center muted"><a href="#" onclick="founderView();return false">Soy el fundador</a></p>`);
-  api("/api/rules").then(d => document.getElementById("rulesList").innerHTML =
-    d.rules.map(r => `<p>• ${esc(r)}</p>`).join("")).catch(() => {});
 }
+window.rulesView = async () => {
+  shell(`<h2>Reglas</h2><div class="card"><div id="rulesList" class="muted">Cargando…</div></div>
+    <p class="center"><a href="#" onclick="render();return false">Volver</a></p>`);
+  const d = await api("/api/rules").catch(() => ({ rules: [] }));
+  document.getElementById("rulesList").innerHTML = d.rules.map(r => `<p>• ${esc(r)}</p>`).join("");
+};
 window.requestCode = async () => {
   try { const d = await api("/api/auth/request-code", { method: "POST", body: { email: document.getElementById("email").value } });
     document.getElementById("codeBox").style.display = "block";
@@ -76,15 +80,22 @@ window.founderClaim = async () => { try { me = (await api("/api/founder/claim", 
   code: document.getElementById("fcode").value, email: document.getElementById("femail").value, pin: document.getElementById("fpin").value } })).user; render(); } catch (e) { alert(e.message); } };
 
 // ---------- Muro ----------
+const payGate = id => `<div class="covered">🔞 Contenido de adultos<br>
+  <b>Paga Premium $89 para seguir viendo</b><br>
+  <button class="small" onclick="payBox(${id})">Pagar Premium $89</button>
+  <div id="paybox-${id}"></div></div>`;
 function postCard(p) {
-  const media = p.covered ? `<div class="covered">🔞 Contenido de adultos<br><span class="muted">Actívalo en tu perfil para verlo.</span></div>`
+  const media = p.covered ? (p.previewUsed ? payGate(p.id)
+      : `<div class="covered">🔞 Contenido de adultos<br>
+         <button class="small" onclick="previewPost(${p.id})">Vista previa de 1 segundo</button>
+         <div class="muted">Una sola vez. Después, Premium $89.</div></div>`)
     : p.mediaId ? (String(p.mediaMime).startsWith("video")
         ? `<video class="post-media" src="/media/${p.mediaId}" controls playsinline></video>`
         : `<img class="post-media" src="/media/${p.mediaId}" alt="">`) : "";
   return `<article class="card"><div class="row">${avatar(p.authorName, p.authorPhoto)}
     <div class="grow"><b>${esc(p.authorName)}</b> ${p.authorPremium ? '<span class="badge">PREMIUM</span>' : ""}
     <div class="muted">${p.groupName ? esc(p.groupName) + " · " : ""}${new Date(p.createdAt).toLocaleString("es-MX")}${p.adult ? " · 🔞 adultos" : ""}</div></div></div>
-    ${p.body ? `<p>${esc(p.body)}</p>` : ""}${media}
+    <div id="post-media-${p.id}">${p.body ? `<p>${esc(p.body)}</p>` : ""}${media}</div>
     <div class="actions">
       <button class="ghost small" onclick="likePost(${p.id})">${p.likedByMe ? "❤️" : "🤍"} ${p.likes}</button>
       <button class="ghost small" onclick="toggleComments(${p.id})">💬 ${p.comments}</button>
@@ -104,7 +115,7 @@ async function feedView() {
       }</div>${esc(s.authorName)}</div>`).join("") || '<span class="muted">Sin historias hoy.</span>'}</div>
     <div class="card"><textarea id="postBody" rows="3" placeholder="¿Qué quieres compartir, ${esc(me.name)}?"></textarea>
       <input id="postFile" type="file" accept="image/*,video/*">
-      <label class="check"><input type="checkbox" id="postAdult"><span>🔞 Es contenido de adultos (va tapado, solo 18+ que lo activen)</span></label>
+      <label class="check"><input type="checkbox" id="postAdult"><span>🔞 Es contenido de adultos (va tapado: gratis ven 1 segundo una vez, Premium sin límite)</span></label>
       <div class="row"><button class="grow" onclick="publish()">Publicar</button>
       <button class="ghost" onclick="publishStory()">Historia 24 h</button></div></div>
     <div class="row"><button class="${scope === "public" ? "" : "ghost"} small" onclick="scope='public';render()">Muro público</button>
@@ -137,6 +148,27 @@ window.toggleComments = async id => {
 };
 window.sendComment = async id => { await api(`/api/posts/${id}/comments`, { method: "POST",
   body: { body: document.getElementById("comment-" + id).value } }); toggleComments(id); };
+window.previewPost = async id => {
+  const box = document.getElementById("post-media-" + id);
+  try {
+    const d = await api(`/api/posts/${id}/preview`, { method: "POST", body: {} });
+    const media = d.mediaId ? (String(d.mediaMime).startsWith("video")
+      ? `<video class="post-media" src="/media/${d.mediaId}" autoplay muted playsinline></video>`
+      : `<img class="post-media" src="/media/${d.mediaId}" alt="">`) : "";
+    box.innerHTML = `${d.body ? `<p>${esc(d.body)}</p>` : ""}${media}`;
+    if (!d.unlimited) setTimeout(() => { box.innerHTML = payGate(id); }, 1000);
+  } catch (e) { box.innerHTML = payGate(id); }
+};
+window.payBox = async id => {
+  const box = document.getElementById("paybox-" + id);
+  const prem = await api("/api/premium").catch(() => ({}));
+  box.innerHTML = `${prem.clabe ? `<p>Transferencia: <b>$89</b> a la CLABE <b>${esc(prem.clabe)}</b>,
+      concepto solo <b>plaza</b>.</p>
+      <button class="ghost small" onclick="navigator.clipboard.writeText('${esc(prem.clabe)}');alert('CLABE copiada')">Copiar CLABE</button>` : ""}
+    ${prem.cardAvailable ? `<button class="small" onclick="payCard()">Pagar con tarjeta $98</button>` : ""}
+    ${prem.stripeLink ? `<p><a href="${esc(prem.stripeLink)}">Pagar con tarjeta</a></p>` : ""}
+    <p class="muted">Al detectarse tu pago se activa solo y ves todo sin límite.</p>`;
+};
 window.reportTarget = async (type, id) => {
   const reason = prompt("¿Por qué lo reportas? (menores, sin consentimiento, ilegal, spam…)");
   if (!reason) return;
@@ -225,17 +257,16 @@ async function profileView() {
     <input id="pCity" value="${esc(me.city)}" placeholder="Ciudad">
     <textarea id="pBio" placeholder="Tu bio">${esc(me.bio)}</textarea>
     <label class="muted">Foto de perfil</label><input id="pPhoto" type="file" accept="image/*">
-    <label class="check"><input type="checkbox" id="pAdult" ${me.adultContentOk ? "checked" : ""}>
-      <span>🔞 Quiero ver contenido de adultos (soy mayor de 18)</span></label>
     <button onclick="saveProfile()">Guardar</button></div>
     <div class="card"><h2>Premium $89 al mes</h2>
-    <p class="muted">Insignia, historias destacadas y sin anuncios. ${me.premium ? "Ya lo tienes activo." : ""}</p>
+    <p class="muted">Contenido de adultos sin límite, insignia, historias destacadas y sin anuncios. ${me.premium ? "Ya lo tienes activo." : ""}</p>
     ${prem.clabe ? `<p>Transferencia: <b>$89</b> a la CLABE <b>${esc(prem.clabe)}</b>, concepto solo <b>plaza</b>.</p>
       <button class="ghost" onclick="navigator.clipboard.writeText('${esc(prem.clabe)}');alert('CLABE copiada')">Copiar CLABE</button>` : ""}
     ${prem.cardAvailable ? `<button onclick="payCard()">Pagar con tarjeta $98</button>` : ""}
     ${prem.stripeLink ? `<p><a href="${esc(prem.stripeLink)}">Pagar con tarjeta</a></p>` : ""}
     <p class="muted">Al detectarse tu pago se activa solo. Al vencer sin pago, se corta de inmediato.</p></div>
     ${me.founder ? `<div class="card"><h2>Panel del fundador</h2><div id="admin">Cargando…</div></div>` : ""}
+    <p class="center muted">Solo mayores de 18 años · <a href="#" onclick="rulesView();return false">Reglas</a></p>
     <button class="ghost" onclick="logout()">Cerrar sesión</button>`);
   if (me.founder) loadAdmin();
 }
@@ -244,7 +275,7 @@ window.saveProfile = async () => {
   if (file) await api("/api/me/photo", { method: "POST", body: { dataUrl: await fileToDataUrl(file) } });
   me = (await api("/api/me", { method: "POST", body: { name: document.getElementById("pName").value,
     city: document.getElementById("pCity").value, bio: document.getElementById("pBio").value,
-    adultContentOk: document.getElementById("pAdult").checked } })).user;
+    } })).user;
   me = (await api("/api/me")).user; alert("Guardado."); render();
 };
 window.payCard = async () => { const d = await api("/api/premium/checkout", { method: "POST", body: {} }); location.href = d.url; };

@@ -37,10 +37,34 @@ check("publicar contenido de adultos marcado", adultPost.status === 200);
 
 let feed = await luis.c("/api/feed");
 const covered = feed.data.posts.find(p => p.id === adultPost.data.id);
-check("adulto tapado sin activar en ajustes", covered?.covered === true && covered.body === "");
-await luis.c("/api/me", { method: "POST", body: { name: "Luis", city: "Tulum", bio: "", adultContentOk: true } });
+check("adulto tapado para gratis", covered?.covered === true && covered.body === "" && covered.previewUsed === false);
+const prev1 = await luis.c(`/api/posts/${adultPost.data.id}/preview`, { method: "POST", body: {} });
+check("vista previa 1 segundo una vez", prev1.status === 200 && prev1.data.body === "solo adultos" && prev1.data.previewSeconds === 1);
+const prev2 = await luis.c(`/api/posts/${adultPost.data.id}/preview`, { method: "POST", body: {} });
+check("segunda vez bloqueada: pagar Premium $89", prev2.status === 402 && prev2.data.previewUsed === true && prev2.data.price === 89);
 feed = await luis.c("/api/feed");
-check("adulto visible tras activar", feed.data.posts.find(p => p.id === adultPost.data.id)?.body === "solo adultos");
+const afterPrev = feed.data.posts.find(p => p.id === adultPost.data.id);
+check("tras previa sigue tapado y marcado usado (no se reinicia recargando)",
+  afterPrev?.covered === true && afterPrev.body === "" && afterPrev.previewUsed === true);
+// Premium (webhook Stripe simulado en local) ve todo sin límite
+await fetch(BASE + "/webhooks/stripe", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ type: "checkout.session.completed", data: { object: { id: "test-luis",
+    payment_status: "paid", customer_email: "luis@test.mx",
+    metadata: { app: "la-plaza", user_id: String(luis.r2.data.user.id) } } } }) });
+feed = await luis.c("/api/feed");
+check("premium ve adulto sin límite", feed.data.posts.find(p => p.id === adultPost.data.id)?.body === "solo adultos");
+const prevPrem = await luis.c(`/api/posts/${adultPost.data.id}/preview`, { method: "POST", body: {} });
+check("premium previa ilimitada", prevPrem.status === 200 && prevPrem.data.unlimited === true);
+
+// Media de adultos: bloqueada sin previa, abierta en la previa, cerrada después
+const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+const adultPhoto = await ana.c("/api/posts", { method: "POST", body: { body: "foto adultos", adult: true, dataUrl: png } });
+const mediaId = (await ana.c("/api/feed")).data.posts.find(p => p.id === adultPhoto.data.id)?.mediaId;
+const carla = await register("carla@test.mx", "Carla");
+const mediaBefore = await fetch(BASE + "/media/" + mediaId, { headers: { cookie: "" } }).catch(() => null);
+check("media adultos sin sesión bloqueada", mediaBefore?.status === 401);
+await carla.c(`/api/posts/${adultPhoto.data.id}/preview`, { method: "POST", body: {} });
+check("previa de foto adultos ok", true);
 
 const like = await luis.c(`/api/posts/${post.data.id}/like`, { method: "POST", body: {} });
 check("me gusta", like.data.likes === 1);

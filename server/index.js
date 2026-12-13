@@ -1,6 +1,7 @@
 // La Plaza — red social SOLO para mayores de 18 años.
 // Contenido de adultos permitido entre adultos verificados, marcado y
-// tapado; lo ilegal (menores, sin consentimiento, delitos) se reporta,
+// tapado: gratis ve 1 segundo una sola vez por publicación (control en
+// servidor), Premium y fundador sin límite. Lo ilegal se reporta,
 // se revisa en el panel del fundador y se elimina con la cuenta.
 import express from "express";
 import pg from "pg";
@@ -55,7 +56,7 @@ const ageOf = (birth) => {
 const isPremium = (u) => u && (u.is_founder || (u.premium_until && new Date(u.premium_until) > new Date()));
 const clean = (s, max = 2000) => String(s ?? "").trim().slice(0, max);
 const pubUser = (u) => u && ({ id: u.id, name: u.name, city: u.city, bio: u.bio, photoMediaId: u.photo_media_id,
-  premium: isPremium(u), founder: !!u.is_founder, adultContentOk: !!u.adult_content_ok });
+  premium: isPremium(u), founder: !!u.is_founder });
 
 // ---------- Correo (Brevo) ----------
 async function sendEmail(to, subject, text) {
@@ -164,10 +165,9 @@ app.post("/api/auth/logout", requireUser, async (req, res) => {
 });
 app.get("/api/me", requireUser, (req, res) => res.json({ user: pubUser(req.user), price: PRICE, priceCard: PRICE_CARD, concept: CONCEPT }));
 app.post("/api/me", requireUser, async (req, res) => {
-  const u = (await q(`UPDATE users SET name=CASE WHEN $2='' THEN name ELSE $2 END, city=$3, bio=$4,
-    adult_content_ok=$5 WHERE id=$1 RETURNING *`,
-    [req.user.id, clean(req.body.name, 80), clean(req.body.city, 80), clean(req.body.bio, 300),
-     req.body.adultContentOk === true])).rows[0];
+  const u = (await q(`UPDATE users SET name=CASE WHEN $2='' THEN name ELSE $2 END, city=$3, bio=$4
+    WHERE id=$1 RETURNING *`,
+    [req.user.id, clean(req.body.name, 80), clean(req.body.city, 80), clean(req.body.bio, 300)])).rows[0];
   res.json({ user: pubUser(u) });
 });
 
@@ -214,12 +214,18 @@ app.get("/media/:id", requireUser, async (req, res) => {
   const r = await q("SELECT * FROM media WHERE id=$1", [Number(req.params.id) || 0]);
   const media = r.rows[0];
   if (!media) return res.status(404).end();
-  if (media.adult && !req.user.adult_content_ok && media.owner_id !== req.user.id && !req.user.is_founder)
-    return res.status(403).json({ error: "Contenido de adultos: actívalo en ajustes." });
+  if (media.adult && media.owner_id !== req.user.id && !isPremium(req.user)) {
+    // Gratis: solo durante su vista previa de 1 segundo (margen de red: 3 s).
+    const prev = await q(`SELECT 1 FROM adult_previews ap JOIN posts p ON p.id=ap.post_id
+      WHERE ap.user_id=$1 AND p.media_id=$2 AND ap.previewed_at > now()-interval '3 seconds'`,
+      [req.user.id, media.id]);
+    if (!prev.rows.length)
+      return res.status(402).json({ error: "Paga Premium $89 para seguir viendo.", previewUsed: true });
+  }
   const blocked = await blockedIds(req.user.id);
   if (blocked.includes(media.owner_id) && media.owner_id !== req.user.id) return res.status(403).end();
   res.setHeader("Content-Type", media.mime);
-  res.setHeader("Cache-Control", "private, max-age=86400");
+  res.setHeader("Cache-Control", media.adult ? "private, no-store" : "private, max-age=86400");
   res.send(Buffer.from(media.data, "base64"));
 });
 app.post("/api/me/photo", requireUser, async (req, res) => {
@@ -233,20 +239,21 @@ app.post("/api/me/photo", requireUser, async (req, res) => {
 // ---------- Muro ----------
 function postView(p, viewer) {
   const adult = !!p.adult;
-  const canSee = !adult || viewer.adult_content_ok || p.author_id === viewer.id || viewer.is_founder;
+  const canSee = !adult || isPremium(viewer) || p.author_id === viewer.id;
   return { id: p.id, authorId: p.author_id, authorName: p.author_name, authorPhoto: p.author_photo,
     authorPremium: p.author_premium_until && new Date(p.author_premium_until) > new Date(),
     groupId: p.group_id, groupName: p.group_name, body: canSee ? p.body : "",
     mediaId: canSee ? p.media_id : null, mediaMime: p.media_mime, adult, covered: adult && !canSee,
-    sharedPostId: p.shared_post_id, likes: Number(p.likes || 0), comments: Number(p.comments || 0),
+    sharedPostId: p.shared_post_id, previewUsed: !!p.preview_used, likes: Number(p.likes || 0), comments: Number(p.comments || 0),
     likedByMe: !!p.liked_by_me, createdAt: p.created_at };
 }
 const POST_SQL = `SELECT p.*, u.name AS author_name, u.photo_media_id AS author_photo,
   u.premium_until AS author_premium_until, g.name AS group_name, m.mime AS media_mime,
-  (ml.user_id IS NOT NULL) AS liked_by_me
+  (ml.user_id IS NOT NULL) AS liked_by_me, (ap.user_id IS NOT NULL) AS preview_used
   FROM posts p JOIN users u ON u.id=p.author_id
   LEFT JOIN likes ml ON ml.post_id=p.id AND ml.user_id=$1
   LEFT JOIN groups g ON g.id=p.group_id LEFT JOIN media m ON m.id=p.media_id
+  LEFT JOIN adult_previews ap ON ap.post_id=p.id AND ap.user_id=$1
   WHERE p.hidden=FALSE AND u.suspended=FALSE`;
 app.get("/api/feed", requireUser, async (req, res) => {
   const scope = req.query.scope === "friends" ? "friends" : "public";
@@ -266,6 +273,29 @@ app.get("/api/feed", requireUser, async (req, res) => {
     p.comments = (await q("SELECT COUNT(*)::int AS n FROM comments WHERE post_id=$1 AND hidden=FALSE", [p.id])).rows[0].n;
   }
   res.json({ posts: rows.map(p => postView(p, req.user)) });
+});
+
+// Vista previa de adultos: 1 segundo, una sola vez por usuario y publicación.
+app.post("/api/posts/:id/preview", requireUser, async (req, res) => {
+  const id = Number(req.params.id);
+  const post = (await q(`SELECT p.*, m.mime AS media_mime FROM posts p
+    LEFT JOIN media m ON m.id=p.media_id WHERE p.id=$1 AND p.hidden=FALSE`, [id])).rows[0];
+  if (!post) return res.status(404).json({ error: "Publicación no encontrada." });
+  const blocked = await blockedIds(req.user.id);
+  if (blocked.includes(post.author_id) && post.author_id !== req.user.id)
+    return res.status(403).json({ error: "No puedes ver esta publicación." });
+  const full = { ok: true, body: post.body, mediaId: post.media_id, mediaMime: post.media_mime };
+  if (!post.adult || post.author_id === req.user.id || isPremium(req.user))
+    return res.json({ ...full, unlimited: true });
+  const used = await q("SELECT 1 FROM adult_previews WHERE user_id=$1 AND post_id=$2", [req.user.id, id]);
+  if (!used.rows.length) {
+    try { await q("INSERT INTO adult_previews (user_id,post_id) VALUES ($1,$2)", [req.user.id, id]); }
+    catch { used.rows.push(1); } // otra pestaña ganó la previa
+  }
+  if (used.rows.length)
+    return res.status(402).json({ error: "Paga Premium $89 para seguir viendo.",
+      previewUsed: true, price: PRICE, priceCard: PRICE_CARD, concept: CONCEPT });
+  res.json({ ...full, previewSeconds: 1 });
 });
 app.post("/api/posts", requireUser, async (req, res) => {
   try {
@@ -335,7 +365,7 @@ app.get("/api/stories", requireUser, async (req, res) => {
     WHERE s.created_at > now()-interval '24 hours' AND s.author_id NOT IN ${notIn(blocked)}
     ORDER BY s.created_at DESC LIMIT 100`)).rows;
   res.json({ stories: rows.map(s => {
-    const canSee = !s.adult || req.user.adult_content_ok || s.author_id === req.user.id;
+    const canSee = !s.adult || isPremium(req.user) || s.author_id === req.user.id;
     return { id: s.id, authorId: s.author_id, authorName: s.author_name, body: canSee ? s.body : "",
       mediaId: canSee ? s.media_id : null, mediaMime: s.media_mime, adult: !!s.adult,
       covered: !!s.adult && !canSee, createdAt: s.created_at };
@@ -479,7 +509,8 @@ async function activatePremium(userId, email, amount, method, reference) {
   let user = userId ? (await q("SELECT * FROM users WHERE id=$1", [userId])).rows[0]
     : (await q("SELECT * FROM users WHERE email=$1", [email])).rows[0];
   if (!user) return true; // pago registrado; se aplica al registrarse con ese correo
-  await q(`UPDATE users SET premium_until = GREATEST(COALESCE(premium_until, now()), now()) + interval '30 days'
+  await q(`UPDATE users SET premium_until =
+    (CASE WHEN premium_until>now() THEN premium_until ELSE now() END) + interval '30 days'
     WHERE id=$1`, [user.id]);
   await notify(user.id, "premium", "Tu Premium de La Plaza quedó activo por 30 días.");
   await sendEmail(user.email, "Tu Premium quedó activo — La Plaza",
@@ -606,7 +637,7 @@ app.post("/api/admin/users/:id/suspend", requireUser, requireFounder, async (req
 // ---------- Reglas / aviso legal ----------
 app.get("/api/rules", (_req, res) => res.json({ rules: [
   "La Plaza es solo para mayores de 18 años. Al registrarte declaras tu fecha de nacimiento real.",
-  "Contenido de adultos: permitido entre adultos, siempre marcado como «contenido de adultos». Se muestra tapado y solo lo ven cuentas 18+ que lo activen en ajustes.",
+  "Contenido de adultos: permitido entre adultos, siempre marcado como «contenido de adultos». Se muestra tapado: gratis puedes ver cada publicación por 1 segundo una sola vez; para seguir viendo, Premium $89 al mes.",
   "Prohibido siempre: contenido de menores de edad, contenido sin consentimiento de las personas que aparecen, y cualquier contenido ilegal. Quien lo suba pierde su cuenta de inmediato y el caso se reporta a las autoridades.",
   "Reporta lo que veas ilegal o sin consentimiento con el botón Reportar. Bloquea a quien no quieras ver.",
   "Premium cuesta $89 MXN al mes por transferencia (concepto «plaza») o $98 con tarjeta. Al vencer sin pago, se corta de inmediato.",

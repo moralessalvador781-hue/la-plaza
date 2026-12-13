@@ -72,3 +72,8 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint TEXT UNIQUE NOT NULL, keys JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS adult_previews (
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  post_id INT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  previewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, post_id));
