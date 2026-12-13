@@ -616,41 +616,119 @@ window.toggleCallCam = () => {
   t.enabled = !t.enabled;
   const b = document.getElementById("camBtn"); if (b) b.textContent = t.enabled ? "📷 Apagar cámara" : "📷 Encender cámara";
 };
-// Alternar cámara frontal/trasera sin cortar la llamada: se pide la otra
-// cámara y se cambia la pista de video en la misma conexión
-// (replaceTrack, sin renegociar). El micrófono no se toca.
+// Alternar cámara frontal/trasera sin cortar la llamada.
+// iPhone (Safari/PWA): facingMode a veces devuelve la misma cámara, así
+// que se enumeran los dispositivos y se pide la otra por deviceId exacto.
+// Si aun así no la entrega, se detiene primero la pista actual (iOS no
+// siempre abre la segunda cámara con la primera activa) y se reintenta;
+// si todo falla se restaura la cámara anterior y se muestra el error real.
 window.flipCallCamera = async () => {
   if (!callState || callState.flipping) return;
   if (!navigator.mediaDevices?.getUserMedia) return alert("Tu teléfono no permite cambiar de cámara aquí.");
   const next = callState.facing === "environment" ? "user" : "environment";
+  const oldTrack = callState.stream.getVideoTracks()[0];
+  const oldSettings = oldTrack?.getSettings?.() || {};
+  const oldDeviceId = oldSettings.deviceId || "";
+  const wasEnabled = oldTrack ? oldTrack.enabled : true;
   callState.flipping = true;
   const btn = document.getElementById("flipCamBtn"); if (btn) btn.disabled = true;
-  try {
-    let newStream;
+  setCallStatus(next === "environment" ? "Cambiando a cámara trasera…" : "Cambiando a cámara frontal…");
+  const errors = [];
+  const note = e => { if (e) errors.push(`${e.name || "Error"}: ${e.message || e}`); };
+  const isOther = track => {
+    const st = track.getSettings?.() || {};
+    if (st.deviceId && oldDeviceId) return st.deviceId !== oldDeviceId;
+    if (st.facingMode) return st.facingMode === next;
+    return true; // iOS a veces no reporta ni deviceId ni facingMode
+  };
+  const tryGet = async constraints => {
     try {
-      newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: next } }, audio: false });
-    } catch {
-      // Algunos teléfonos no aceptan "exact": se pide como preferencia.
-      newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: next }, audio: false });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
+      const track = stream.getVideoTracks()[0];
+      if (!track) { note(new Error("sin pista de video")); return null; }
+      if (!isOther(track)) { track.stop(); note(new Error("el teléfono devolvió la misma cámara")); return null; }
+      return track;
+    } catch (e) { note(e); return null; }
+  };
+  try {
+    // 1) Enumerar cámaras y pedir la otra por deviceId exacto,
+    //    prefiriendo la etiqueta que coincide (Front/Back, frontal/trasera).
+    let devices = [];
+    try { devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput" && d.deviceId); }
+    catch (e) { note(e); }
+    const wantBack = next === "environment";
+    const labelScore = d => {
+      const l = (d.label || "").toLowerCase();
+      const back = /back|rear|environment|trasera|posterior/.test(l);
+      const front = /front|user|frontal|delantera|face/.test(l);
+      return (wantBack ? back : front) ? 0 : (wantBack ? front : back) ? 2 : 1;
+    };
+    const candidates = devices.filter(d => d.deviceId !== oldDeviceId)
+      .sort((a, b) => labelScore(a) - labelScore(b));
+    let newTrack = null;
+    for (const d of candidates) {
+      newTrack = await tryGet({ deviceId: { exact: d.deviceId } });
+      if (newTrack) break;
     }
-    const newTrack = newStream.getVideoTracks()[0];
-    if (!newTrack) throw new Error("sin cámara");
-    // Si el teléfono devolvió la misma cámara (no tiene otra), avisar.
-    const oldTrack = callState.stream.getVideoTracks()[0];
-    const got = newTrack.getSettings?.().facingMode;
-    const sameDevice = newTrack.getSettings?.().deviceId &&
-      newTrack.getSettings().deviceId === oldTrack?.getSettings?.().deviceId;
-    if ((got && got !== next) || sameDevice) { newTrack.stop(); return alert("Este teléfono no tiene otra cámara."); }
-    newTrack.enabled = oldTrack ? oldTrack.enabled : true;
-    const sender = callState.pc.getSenders().find(s => s.track && s.track.kind === "video");
+    // 2) Por facingMode exacto.
+    if (!newTrack) newTrack = await tryGet({ facingMode: { exact: next } });
+    // 3) iOS: detener la pista actual y reintentar (deviceId y facingMode).
+    let oldStopped = false;
+    if (!newTrack && oldTrack) {
+      oldTrack.stop(); oldStopped = true;
+      for (const d of candidates) {
+        newTrack = await tryGet({ deviceId: { exact: d.deviceId } });
+        if (newTrack) break;
+      }
+      if (!newTrack) newTrack = await tryGet({ facingMode: { exact: next } });
+      if (!newTrack) newTrack = await tryGet({ facingMode: next });
+    }
+    if (!newTrack) {
+      // Restaurar la cámara anterior para no dejar la llamada sin video.
+      if (oldStopped) {
+        let restored = null;
+        if (oldDeviceId) {
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia(
+              { video: { deviceId: { exact: oldDeviceId } }, audio: false });
+            restored = stream.getVideoTracks()[0] || null;
+          } catch (e) { note(e); }
+        }
+        if (!restored) {
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia(
+              { video: { facingMode: callState.facing || "user" }, audio: false });
+            restored = stream.getVideoTracks()[0] || null;
+          } catch (e) { note(e); }
+        }
+        if (restored) {
+          restored.enabled = wasEnabled;
+          const sender = callState.pc.getSenders().find(x => x.track && x.track.kind === "video")
+            || callState.pc.getSenders().find(x => !x.track);
+          if (sender) await sender.replaceTrack(restored).catch(note);
+          if (oldTrack) callState.stream.removeTrack(oldTrack);
+          callState.stream.addTrack(restored);
+          const lv = document.getElementById("localVideo");
+          if (lv) { lv.srcObject = null; lv.srcObject = callState.stream; lv.play?.().catch(() => {}); }
+        }
+      }
+      throw new Error(errors[errors.length - 1] || "no se encontró otra cámara");
+    }
+    newTrack.enabled = wasEnabled;
+    const sender = callState.pc.getSenders().find(x => x.track && x.track.kind === "video")
+      || callState.pc.getSenders().find(x => !x.track);
     if (sender) await sender.replaceTrack(newTrack);
-    if (oldTrack) { callState.stream.removeTrack(oldTrack); oldTrack.stop(); }
+    if (oldTrack) { callState.stream.removeTrack(oldTrack); if (!oldStopped) oldTrack.stop(); }
     callState.stream.addTrack(newTrack);
     callState.facing = next;
-    const lv = document.getElementById("localVideo"); if (lv) lv.srcObject = callState.stream;
+    const lv = document.getElementById("localVideo");
+    // iOS no refresca la vista si se reasigna el mismo stream: se limpia antes.
+    if (lv) { lv.srcObject = null; lv.srcObject = callState.stream; lv.play?.().catch(() => {}); }
     setCallStatus(next === "environment" ? "Cámara trasera" : "Cámara frontal");
-  } catch {
-    alert("No se pudo cambiar de cámara. Puede que este teléfono solo tenga una.");
+  } catch (e) {
+    const detail = (e && (e.message || e.name)) || errors.join(" · ") || "error desconocido";
+    setCallStatus("No se pudo cambiar de cámara");
+    alert(`No se pudo cambiar de cámara.\nError: ${detail}`);
   } finally {
     if (callState) callState.flipping = false;
     if (btn) btn.disabled = false;

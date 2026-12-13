@@ -627,7 +627,8 @@ check("cliente: botón videollamada, entrante, contestar/rechazar/colgar",
 check("cliente: cambiar cámara frontal/trasera sin cortar la llamada",
   appJs9.includes("🔄 Cambiar cámara") && appJs9.includes("flipCallCamera") &&
   appJs9.includes('facingMode: "user"') && appJs9.includes('"environment"') &&
-  appJs9.includes("replaceTrack"));
+  appJs9.includes("replaceTrack") && appJs9.includes("enumerateDevices") &&
+  appJs9.includes("deviceId: { exact:") && appJs9.includes("No se pudo cambiar de cámara"));
 
 
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
