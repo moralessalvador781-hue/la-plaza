@@ -89,7 +89,7 @@ async function notify(userId, kind, body, link = "") {
 
 // ---------- App ----------
 const app = express();
-app.use(express.json({ limit: "30mb" }));
+app.use(express.json({ limit: "150mb" })); // video de 100 MB en base64 + margen
 app.get("/health", (_req, res) => res.json({ ok: true, app: "la-plaza" }));
 
 async function currentUser(req) {
@@ -201,13 +201,15 @@ app.post("/api/founder/login", async (req, res) => {
 });
 
 // ---------- Media (foto/video, con marca de adultos) ----------
-const MAX_PHOTO = 5 * 1024 * 1024, MAX_VIDEO = 25 * 1024 * 1024;
+// La foto se comprime sola en el teléfono (1600 px, JPEG 0.85); el tope del
+// servidor es solo red de seguridad para fotos que no se pudieron comprimir.
+const MAX_PHOTO = 25 * 1024 * 1024, MAX_VIDEO = 100 * 1024 * 1024;
 async function saveMedia(userId, dataUrl, adult, priv = false) {
   const m = String(dataUrl || "").match(/^data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)$/);
   if (!m) throw new Error("Archivo no válido.");
   const mime = m[1], bytes = Buffer.from(m[2], "base64").length;
-  if (mime.startsWith("image/") && bytes > MAX_PHOTO) throw new Error("La foto pasa de 5 MB.");
-  if (mime.startsWith("video/") && bytes > MAX_VIDEO) throw new Error("El video pasa de 25 MB.");
+  if (mime.startsWith("image/") && bytes > MAX_PHOTO) throw new Error("La foto es demasiado pesada. Prueba con otra foto.");
+  if (mime.startsWith("video/") && bytes > MAX_VIDEO) throw new Error("El video pasa de 100 MB. Elige uno más corto o de menor calidad.");
   if (!mime.startsWith("image/") && !mime.startsWith("video/")) throw new Error("Solo foto o video.");
   const r = await q("INSERT INTO media (owner_id,mime,data,adult,private) VALUES ($1,$2,$3,$4,$5) RETURNING id",
     [userId, mime, m[2], !!adult, !!priv]);

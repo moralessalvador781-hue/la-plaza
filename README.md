@@ -52,7 +52,8 @@ BASE=http://localhost:3100 npm run test:e2e
 Ver `.env.example` (solo nombres). Nunca subir valores al repo ni al chat.
 
 ## Notas
-- Media: foto máx. 5 MB, video máx. 25 MB, guardada en Postgres (base64) y
+- Media: foto sin límite para el usuario (el cliente la comprime sola a
+  1600 px JPEG 0.85 antes de subir), video máx. 100 MB, guardada en Postgres (base64) y
   servida con sesión; la de adultos exige ajuste activado. Para crecer,
   mover a Backblaze B2 como Ejercicio y Nutrición.
 - El webhook de Stripe valida firma cuando el cuerpo llega crudo; el barrido

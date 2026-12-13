@@ -66,6 +66,14 @@ check("media adultos sin sesión bloqueada", mediaBefore?.status === 401);
 await carla.c(`/api/posts/${adultPhoto.data.id}/preview`, { method: "POST", body: {} });
 check("previa de foto adultos ok", true);
 
+// Sin límite de 5 MB: foto pesada de teléfono se acepta (el cliente la comprime sola)
+const bigPhoto = "data:image/jpeg;base64," + Buffer.alloc(Math.floor(5.2 * 1024 * 1024), 7).toString("base64");
+const bigPost = await ana.c("/api/posts", { method: "POST", body: { body: "foto pesada", dataUrl: bigPhoto } });
+check("foto de más de 5 MB aceptada (sin límite)", bigPost.status === 200);
+const appJs = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+check("cliente comprime foto sola 1600px JPEG 0.85", appJs.includes("1600") && appJs.includes('toDataURL("image/jpeg", 0.85)'));
+check("cliente avisa video máx. 100 MB", appJs.includes("El video pasa de 100 MB"));
+
 const like = await luis.c(`/api/posts/${post.data.id}/like`, { method: "POST", body: {} });
 check("me gusta", like.data.likes === 1);
 const comment = await luis.c(`/api/posts/${post.data.id}/comments`, { method: "POST", body: { body: "¡Hola!" } });

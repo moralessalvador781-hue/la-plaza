@@ -9,7 +9,39 @@ async function api(path, opts = {}) {
   return data;
 }
 const avatar = (name, photo) => `<div class="avatar">${photo ? `<img src="/media/${photo}" alt="">` : esc((name || "?")[0].toUpperCase())}</div>`;
-const fileToDataUrl = file => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+// Sin límite de foto para el usuario: la app comprime sola en el teléfono
+// (máx. 1600 px lado mayor, JPEG 0.85) antes de subir. Video: máx. 100 MB.
+const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+const rawFileToDataUrl = file => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+async function compressPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.85);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function fileToDataUrl(file) {
+  if (file.type.startsWith("video/")) {
+    if (file.size > MAX_VIDEO_BYTES)
+      throw new Error("El video pasa de 100 MB. Elige uno más corto o de menor calidad.");
+    return rawFileToDataUrl(file);
+  }
+  if (file.type.startsWith("image/") && file.type !== "image/gif") {
+    try {
+      const compressed = await compressPhoto(file);
+      // Si la original ya era más ligera, se manda la original.
+      if (compressed.length * 0.75 < file.size || file.size > 1024 * 1024) return compressed;
+    } catch { /* formato que el teléfono no pudo abrir: se manda tal cual */ }
+  }
+  return rawFileToDataUrl(file);
+}
 function shell(inner) {
   app.innerHTML = `<div class="top"><div class="logo">La <span>Plaza</span></div>
     <div class="muted">${me ? esc(me.name) + (me.premium ? ' <span class="badge">PREMIUM</span>' : "") : "Solo 18+"}</div></div>
