@@ -175,3 +175,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS studies TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS relationship TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS birthday_day INT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS birthday_month INT;
+-- Foto de perfil en movimiento: video de 30 segundos mínimo, recortado a 60 al reproducirse, en bucle
+-- y sin sonido en el perfil y en los avatares.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_video_media_id INT REFERENCES media(id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_video_duration_seconds DOUBLE PRECISION;

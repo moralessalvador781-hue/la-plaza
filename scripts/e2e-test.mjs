@@ -105,6 +105,28 @@ check("publicar en grupo", gpost.status === 200);
 
 const story = await ana.c("/api/stories", { method: "POST", body: { body: "mi historia" } });
 check("historia 24 h", story.status === 200);
+const founderStory = await founderClient("/api/stories", { method: "POST",
+  body: { body: "historia de Salvador", dataUrl: png } });
+const founderVideoStory = await founderClient("/api/stories", { method: "POST",
+  body: { body: "video de Salvador", dataUrl: "data:video/mp4;base64,AAAA" } });
+const storiesForFounder = await founderClient("/api/stories");
+const storiesForAna = await ana.c("/api/stories");
+check("historias de Salvador se publican y salen primero en su muro",
+  founderStory.status === 200 && founderVideoStory.status === 200 &&
+  storiesForFounder.data.stories[0]?.id === founderVideoStory.data.id &&
+  storiesForFounder.data.stories.some(s => s.id === founderStory.data.id && s.mediaId && s.authorPhoto !== undefined));
+check("historias de Salvador se ven para otros y video queda identificado",
+  storiesForAna.data.stories.some(s => s.id === founderStory.data.id) &&
+  storiesForAna.data.stories.some(s => s.id === founderVideoStory.data.id && String(s.mediaMime).startsWith("video")));
+const shortProfileVideo = await founderClient("/api/me/profile-video", { method: "POST",
+  body: { dataUrl: "data:video/mp4;base64,AAAA", durationSeconds: 29 } });
+check("video de perfil menor de 30 s rechazado", shortProfileVideo.status === 400);
+const profileVideo = await founderClient("/api/me/profile-video", { method: "POST",
+  body: { dataUrl: "data:video/mp4;base64,AAAA", durationSeconds: 75 } });
+const founderMe = await founderClient("/api/me");
+check("video de perfil 30 s mínimo aceptado y recortado a 60",
+  profileVideo.status === 200 && profileVideo.data.profileVideoDurationSeconds === 60 &&
+  founderMe.data.user.profileVideoMediaId === profileVideo.data.profileVideoMediaId);
 
 const report = await luis.c("/api/reports", { method: "POST",
   body: { targetType: "post", targetId: post.data.id, reason: "prueba de reporte" } });
@@ -420,6 +442,17 @@ check("perfil completo en cliente: portada, datos, fotos, amigos e información"
   appJs6.includes("Cumpleaños (solo día y mes, sin año)") &&
   appJs6.includes("Publicaciones") && appJs6.includes("Información") &&
   appJs6.includes("Agregar amigo"));
+check("barra separadora superior con área segura del teléfono",
+  css.includes("env(safe-area-inset-top") && css.includes("--top-separator") &&
+  css.includes("top:var(--topbar-height)"));
+check("historias: subir directo, ver en grande y aro en foto de perfil",
+  appJs6.includes('id="storyFile"') && appJs6.includes("publishStoryFile") &&
+  appJs6.includes("openStory") && appJs6.includes("openStoryByAuthor") &&
+  css.includes(".avatar.has-story") && css.includes(".profile-photo.has-story") &&
+  css.includes(".story-viewer"));
+check("video de perfil 30 s mínimo, bucle sin sonido y recorte a 60",
+  appJs6.includes("30 segundos como mínimo") && appJs6.includes("uploadProfileVideo") &&
+  appJs6.includes("autoplay muted loop") && appJs6.includes("currentTime>=60"));
 
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);

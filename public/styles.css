@@ -2,6 +2,16 @@
    barra superior con buscador, pestañas con iconos, tarjetas, historias
    y perfil con portada. Tema oscuro, teléfono primero. */
 *{box-sizing:border-box}
+:root{
+  /* Separación entre el reloj del teléfono y el menú de La Plaza.
+     En la app descargada respeta el área segura del teléfono y, aun en
+     navegador, deja una barra visible para que no se vean pegados. */
+  --safe-top:env(safe-area-inset-top,0px);
+  --top-separator:14px;
+  --top-offset:calc(var(--safe-top) + var(--top-separator));
+  --topbar-height:calc(59px + var(--top-offset));
+}
+html{background:#111112}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#18191a;color:#e4e6eb;-webkit-tap-highlight-color:transparent}
 a{color:#b79cff;text-decoration:none}
 button{cursor:pointer;border:0;border-radius:8px;padding:10px 16px;background:#7c3aed;color:#fff;font-weight:600;font-size:15px}
@@ -18,8 +28,15 @@ input::placeholder,textarea::placeholder{color:#b0b3b8}
 h1{font-size:30px}h2{font-size:21px;margin:14px 2px 8px}h3{margin:10px 0 6px}
 
 /* Barra superior: logo, buscador y mi foto */
-.topbar{position:sticky;top:0;z-index:20;background:#242526;border-bottom:1px solid #3e4042;
-  display:flex;gap:10px;align-items:center;padding:8px 12px}
+.topbar{position:sticky;top:0;z-index:20;border-bottom:1px solid #3e4042;
+  /* La franja superior es el separador: primero el área segura/reloj,
+     después una línea morada clara y debajo empieza el menú. */
+  background:linear-gradient(to bottom,
+    #111112 0 var(--top-offset),
+    #8b5cf6 var(--top-offset) calc(var(--top-offset) + 3px),
+    #242526 calc(var(--top-offset) + 3px));
+  display:flex;gap:10px;align-items:center;
+  padding:calc(var(--top-offset) + 8px) 12px 8px}
 .logo-badge{width:42px;height:42px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;
   background:linear-gradient(135deg,#7c3aed,#a855f7);color:#fff;font-size:24px;font-weight:900;cursor:pointer}
 .logo-text{font-size:21px;font-weight:800;white-space:nowrap}.logo-text span{color:#b79cff}
@@ -29,7 +46,7 @@ h1{font-size:30px}h2{font-size:21px;margin:14px 2px 8px}h3{margin:10px 0 6px}
 @media(max-width:480px){.logo-text{display:none}}
 
 /* Pestañas con iconos, como las de siempre */
-.tabs{position:sticky;top:59px;z-index:19;background:#242526;border-bottom:1px solid #3e4042;
+.tabs{position:sticky;top:var(--topbar-height);z-index:19;background:#242526;border-bottom:1px solid #3e4042;
   display:flex;overflow-x:auto;scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
 .tabs button{flex:1 0 auto;background:none;color:#b0b3b8;border-radius:0;padding:8px 10px 6px;
@@ -56,7 +73,8 @@ h1{font-size:30px}h2{font-size:21px;margin:14px 2px 8px}h3{margin:10px 0 6px}
 .covered{padding:36px 14px;text-align:center;background:#3a3b3c;border-radius:10px;margin:10px 0;line-height:1.7}
 .actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .avatar{width:42px;height:42px;border-radius:50%;background:#7c3aed;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;overflow:hidden;flex:none;font-size:17px}
-.avatar img{width:100%;height:100%;object-fit:cover}
+.avatar img,.avatar video{width:100%;height:100%;object-fit:cover;display:block}
+.avatar.has-story{cursor:pointer;box-shadow:0 0 0 3px #242526,0 0 0 6px #a855f7}
 .avatar.big{width:64px;height:64px;font-size:26px}
 .badge{background:#f59e0b;color:#111;border-radius:6px;padding:1px 6px;font-size:11px;font-weight:800;vertical-align:middle}
 
@@ -64,13 +82,13 @@ h1{font-size:30px}h2{font-size:21px;margin:14px 2px 8px}h3{margin:10px 0 6px}
 .stories{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 8px;scrollbar-width:none}
 .stories::-webkit-scrollbar{display:none}
 .story{flex:none;width:108px;height:186px;border-radius:12px;overflow:hidden;position:relative;background:#3a3b3c;cursor:pointer}
-.story img{width:100%;height:100%;object-fit:cover;display:block}
+.story img,.story>video{width:100%;height:100%;object-fit:cover;display:block}
 .story .sname{position:absolute;left:8px;right:8px;bottom:8px;font-size:13px;font-weight:700;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.8)}
 .story .savatar{position:absolute;top:8px;left:8px;width:38px;height:38px;border-radius:50%;border:4px solid #8b5cf6;overflow:hidden;background:#7c3aed;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff}
-.story .savatar img{width:100%;height:100%;object-fit:cover}
+.story .savatar img,.story .savatar video{width:100%;height:100%;object-fit:cover;display:block}
 .story.create{background:#242526;display:flex;flex-direction:column}
 .story.create .photo{flex:1;overflow:hidden;background:#3a3b3c;display:flex;align-items:center;justify-content:center;font-size:34px}
-.story.create .photo img{width:100%;height:100%;object-fit:cover}
+.story.create .photo img,.story.create .photo video{width:100%;height:100%;object-fit:cover;display:block}
 .story.create .plus{width:40px;height:40px;border-radius:50%;background:#7c3aed;color:#fff;font-size:26px;
   display:flex;align-items:center;justify-content:center;margin:-20px auto 0;border:4px solid #242526;position:relative}
 .story.create .label{text-align:center;font-size:13px;font-weight:700;padding:6px 4px 10px}
@@ -123,3 +141,26 @@ label.check input{width:auto;margin-top:3px}
 .msg .post-media{width:100%;margin:6px 0 0;border-radius:12px}
 .error{background:#3b1220;border:1px solid #7f1d3a;padding:10px;border-radius:10px;margin:10px 0}
 .ok{background:#123324;border:1px solid #14532d;padding:10px;border-radius:10px;margin:10px 0}
+
+/* Historias en grande y foto de perfil en movimiento */
+.story-viewer{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.92);
+  display:flex;align-items:center;justify-content:center;
+  padding:calc(env(safe-area-inset-top,0px) + 14px) 12px calc(env(safe-area-inset-bottom,0px) + 14px)}
+.story-view-card{width:min(520px,100%);max-height:100%;overflow:auto;background:#242526;
+  border-radius:18px;padding:14px;box-shadow:0 18px 50px rgba(0,0,0,.55)}
+.story-view-head{display:flex;gap:10px;align-items:center;margin-bottom:12px}
+.story-view-media{width:100%;max-height:68vh;object-fit:contain;display:block;background:#000;border-radius:14px}
+.story-view-text{min-height:320px;display:flex;align-items:center;justify-content:center;text-align:center;
+  padding:28px;font-size:28px;font-weight:750;line-height:1.35;border-radius:14px;
+  background:linear-gradient(145deg,#4c1d95,#7c3aed 55%,#db2777)}
+.story-covered{min-height:320px;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;
+  text-align:center;padding:28px;font-size:34px;border-radius:14px;background:#3a3b3c}
+.story-covered span{font-size:15px;color:#b0b3b8}
+.story-view-caption{font-size:16px;line-height:1.45;margin:12px 2px 0;white-space:pre-wrap;word-break:break-word}
+.story-view-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px}
+.profile-photo video{width:100%;height:100%;object-fit:cover;display:block}
+.profile-photo.has-story{cursor:pointer;box-shadow:0 0 0 5px #242526,0 0 0 10px #a855f7}
+.profile-btns{flex-wrap:wrap}
+.profile-btns button{min-width:150px}
+.profile-video-preview{width:180px;height:180px;object-fit:cover;border-radius:50%;display:block;margin:8px auto;background:#000}
+.grid3 .cell .grid-video{width:100%;height:110px;object-fit:cover;display:block;background:#000}

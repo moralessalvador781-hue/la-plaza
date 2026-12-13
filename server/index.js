@@ -71,6 +71,8 @@ const pubUser = (u) => {
   if (!u) return u;
   const birth = u.birth_date ? new Date(u.birth_date) : null;
   return { id: u.id, name: u.name, city: u.city, bio: u.bio, photoMediaId: u.photo_media_id,
+    profileVideoMediaId: u.profile_video_media_id || null,
+    profileVideoDurationSeconds: u.profile_video_duration_seconds || null,
     coverMediaId: u.cover_media_id || null, work: u.work || "", studies: u.studies || "",
     relationship: u.relationship || "",
     birthdayDay: u.birthday_day ?? (birth ? birth.getUTCDate() : null),
@@ -324,6 +326,8 @@ app.get("/media/:id", requireUser, async (req, res) => {
 });
 app.post("/api/me/photo", requireUser, async (req, res) => {
   try {
+    if (!String(req.body.dataUrl || "").startsWith("data:image/"))
+      return res.status(400).json({ error: "La foto de perfil debe ser una imagen. Para video usa «Video de perfil»." });
     const id = await saveMedia(req.user.id, req.body.dataUrl, false);
     await q("UPDATE users SET photo_media_id=$2 WHERE id=$1", [req.user.id, id]);
     // La foto de perfil se ve al instante también en Citas y Swingers.
@@ -335,8 +339,37 @@ app.post("/api/me/photo", requireUser, async (req, res) => {
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
+// Foto de perfil en movimiento: video de 30 segundos mínimo; si dura
+// más, se reproduce recortado a los primeros 60 segundos. El teléfono
+// mide la duración antes de subir; el servidor vuelve a validar duración,
+// tipo y peso para que no frene la app.
+app.post("/api/me/profile-video", requireUser, async (req, res) => {
+  try {
+    const duration = Number(req.body.durationSeconds);
+    if (!Number.isFinite(duration) || duration < 30)
+      return res.status(400).json({ error: "El video de perfil debe durar 30 segundos como mínimo." });
+    const effectiveDuration = Math.min(duration, 60);
+    const match = String(req.body.dataUrl || "").match(/^data:(video\/[\w.+;-]+);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) return res.status(400).json({ error: "Sube un video válido para tu perfil." });
+    const bytes = Buffer.from(match[2], "base64").length;
+    if (bytes > 50 * 1024 * 1024)
+      return res.status(400).json({ error: "El video de perfil pasa de 50 MB. Elige uno de menor calidad." });
+    const id = await saveMedia(req.user.id, req.body.dataUrl, false);
+    await q(`UPDATE users SET profile_video_media_id=$2,
+      profile_video_duration_seconds=$3 WHERE id=$1`, [req.user.id, id, effectiveDuration]);
+    res.json({ ok: true, profileVideoMediaId: id, profileVideoDurationSeconds: effectiveDuration });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.delete("/api/me/profile-video", requireUser, async (req, res) => {
+  await q(`UPDATE users SET profile_video_media_id=NULL,
+    profile_video_duration_seconds=NULL WHERE id=$1`, [req.user.id]);
+  res.json({ ok: true });
+});
+
 app.post("/api/me/cover", requireUser, async (req, res) => {
   try {
+    if (!String(req.body.dataUrl || "").startsWith("data:image/"))
+      return res.status(400).json({ error: "La portada debe ser una imagen." });
     const id = await saveMedia(req.user.id, req.body.dataUrl, false);
     await q("UPDATE users SET cover_media_id=$2 WHERE id=$1", [req.user.id, id]);
     res.json({ ok: true, coverMediaId: id });
@@ -382,7 +415,7 @@ app.get("/api/profile/:id", requireUser, async (req, res) => {
     sent: rel?.status === "pending" && rel.requester_id === req.user.id,
     received: rel?.status === "pending" && rel.addressee_id === req.user.id,
     friendCount: friendRows.length,
-    friends: friendRows.map(u => ({ id: u.id, name: u.name, photoMediaId: u.photo_media_id, city: u.city })),
+    friends: friendRows.map(u => ({ id: u.id, name: u.name, photoMediaId: u.photo_media_id, profileVideoMediaId: u.profile_video_media_id || null, city: u.city })),
     photos: photos.slice(0, 30),
     posts: postRows.map(p => postView(p, req.user)) });
 });
@@ -411,14 +444,14 @@ function postView(p, viewer) {
   const adult = !!p.adult;
   const canSee = !adult || p.author_id === viewer.id || viewer.is_founder ||
     (p.creator_id ? !!p.subscribed : isPremium(viewer));
-  return { id: p.id, authorId: p.author_id, authorName: p.author_name, authorPhoto: p.author_photo,
+  return { id: p.id, authorId: p.author_id, authorName: p.author_name, authorPhoto: p.author_photo, authorProfileVideo: p.author_profile_video || null,
     authorPremium: p.author_premium_until && new Date(p.author_premium_until) > new Date(),
     groupId: p.group_id, groupName: p.group_name, body: canSee ? p.body : "",
     mediaId: canSee ? p.media_id : null, mediaMime: p.media_mime, adult, covered: adult && !canSee,
     sharedPostId: p.shared_post_id, creatorId: p.creator_id || null, creatorCode: p.creator_code || null, creatorPrice: p.creator_price || null, subscribed: !!p.subscribed, previewUsed: !!p.preview_used, likes: Number(p.likes || 0), comments: Number(p.comments || 0),
     likedByMe: !!p.liked_by_me, createdAt: p.created_at };
 }
-const POST_SQL = `SELECT p.*, u.name AS author_name, u.photo_media_id AS author_photo,
+const POST_SQL = `SELECT p.*, u.name AS author_name, u.photo_media_id AS author_photo, u.profile_video_media_id AS author_profile_video,
   u.premium_until AS author_premium_until, g.name AS group_name, m.mime AS media_mime, cr.code AS creator_code, cr.price_mxn AS creator_price, (cs.id IS NOT NULL) AS subscribed,
   (ml.user_id IS NOT NULL) AS liked_by_me, (ap.user_id IS NOT NULL) AS preview_used
   FROM posts p JOIN users u ON u.id=p.author_id
@@ -517,11 +550,11 @@ app.post("/api/posts/:id/like", requireUser, async (req, res) => {
   res.json({ ok: true, likes: count, liked: !existing.rows.length });
 });
 app.get("/api/posts/:id/comments", requireUser, async (req, res) => {
-  const rows = (await q(`SELECT c.*, u.name AS author_name, u.photo_media_id AS author_photo
+  const rows = (await q(`SELECT c.*, u.name AS author_name, u.photo_media_id AS author_photo, u.profile_video_media_id AS author_profile_video
     FROM comments c JOIN users u ON u.id=c.author_id
     WHERE c.post_id=$1 AND c.hidden=FALSE ORDER BY c.created_at`, [Number(req.params.id)])).rows;
   res.json({ comments: rows.map(c => ({ id: c.id, authorId: c.author_id, authorName: c.author_name,
-    authorPhoto: c.author_photo, body: c.body, createdAt: c.created_at })) });
+    authorPhoto: c.author_photo, authorProfileVideo: c.author_profile_video || null, body: c.body, createdAt: c.created_at })) });
 });
 app.post("/api/posts/:id/comments", requireUser, async (req, res) => {
   const id = Number(req.params.id), body = clean(req.body.body, 1000);
@@ -551,13 +584,17 @@ app.delete("/api/posts/:id", requireUser, async (req, res) => {
 // ---------- Historias 24 h ----------
 app.get("/api/stories", requireUser, async (req, res) => {
   const blocked = await blockedIds(req.user.id);
-  const rows = (await q(`SELECT s.*, u.name AS author_name, m.mime AS media_mime FROM stories s
+  const rows = (await q(`SELECT s.*, u.name AS author_name, u.photo_media_id AS author_photo,
+      u.profile_video_media_id AS author_profile_video, m.mime AS media_mime FROM stories s
     JOIN users u ON u.id=s.author_id LEFT JOIN media m ON m.id=s.media_id
-    WHERE s.created_at > now()-interval '24 hours' AND s.author_id NOT IN ${notIn(blocked)}
-    ORDER BY s.created_at DESC LIMIT 100`)).rows;
+    WHERE s.created_at > now()-interval '24 hours' AND u.suspended=FALSE
+      AND s.author_id NOT IN ${notIn(blocked)}
+    ORDER BY (s.author_id=$1) DESC, s.created_at DESC LIMIT 100`, [req.user.id])).rows;
   res.json({ stories: rows.map(s => {
     const canSee = !s.adult || isPremium(req.user) || s.author_id === req.user.id;
-    return { id: s.id, authorId: s.author_id, authorName: s.author_name, body: canSee ? s.body : "",
+    return { id: s.id, authorId: s.author_id, authorName: s.author_name,
+      authorPhoto: s.author_photo, authorProfileVideo: s.author_profile_video || null,
+      body: canSee ? s.body : "",
       mediaId: canSee ? s.media_id : null, mediaMime: s.media_mime, adult: !!s.adult,
       covered: !!s.adult && !canSee, createdAt: s.created_at };
   }) });
@@ -701,7 +738,7 @@ app.get("/api/push/key", (_req, res) => res.json({ vapidPublicKey: VAPID_PUB }))
 
 // ---------- Creadoras (comisión 21% Salvador / 79% creadora) ----------
 const creatorView = (c, extra = {}) => ({ userId: c.user_id, name: c.name, city: c.city,
-  photoMediaId: c.photo_media_id, code: c.code, price: c.price_mxn, bio: c.bio || c.user_bio || "",
+  photoMediaId: c.photo_media_id, profileVideoMediaId: c.profile_video_media_id || null, code: c.code, price: c.price_mxn, bio: c.bio || c.user_bio || "",
   verified: c.verification_status === "approved", status: c.verification_status,
   founder: !!c.is_founder, commissionPercent: c.is_founder ? 0 : 21,
   creatorPercent: c.is_founder ? 100 : 79, ...extra });
@@ -750,7 +787,7 @@ async function confirmCreatorIntent(intent, reference) {
 }
 app.get("/api/creators", requireUser, async (req, res) => {
   const blocked = await blockedIds(req.user.id);
-  const rows = (await q(`SELECT c.*, u.name, u.city, u.bio AS user_bio, u.photo_media_id, u.is_founder,
+  const rows = (await q(`SELECT c.*, u.name, u.city, u.bio AS user_bio, u.photo_media_id, u.profile_video_media_id, u.is_founder,
       (cs.id IS NOT NULL) AS subscribed, cs.expires_at AS sub_until
     FROM creators c JOIN users u ON u.id=c.user_id
     LEFT JOIN creator_subscriptions cs ON cs.creator_id=c.user_id AND cs.subscriber_id=$1 AND cs.expires_at>now()
@@ -763,7 +800,7 @@ app.get("/api/creators", requireUser, async (req, res) => {
 });
 app.get("/api/creators/me", requireUser, async (req, res) => {
   await ensureFounderCreator(req.user);
-  const c = (await q(`SELECT c.*, u.name, u.city, u.bio AS user_bio, u.photo_media_id, u.is_founder
+  const c = (await q(`SELECT c.*, u.name, u.city, u.bio AS user_bio, u.photo_media_id, u.profile_video_media_id, u.is_founder
     FROM creators c JOIN users u ON u.id=c.user_id WHERE c.user_id=$1`, [req.user.id])).rows[0];
   if (!c) return res.json({ creator: null });
   const balance = await creatorBalance(req.user.id);
