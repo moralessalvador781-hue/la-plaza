@@ -657,5 +657,25 @@ check("ver y publicar sigue funcionando tras el bloqueo",
   (await ana.c("/api/posts", { method: "POST", body: { body: "sigo publicando", dataUrl: png } })).status === 200 &&
   (await ana.c("/api/feed")).status === 200);
 
+// Borrar historias: propia sí, ajena no, fundador cualquiera
+const ownStory = await ana.c("/api/stories", { method: "POST", body: { body: "historia para borrar" } });
+const otherDelete = await luis.c(`/api/stories/${ownStory.data.id}`, { method: "DELETE" });
+check("no puede borrar historia ajena", otherDelete.status === 403 &&
+  (await ana.c("/api/stories")).data.stories.some(s => s.id === ownStory.data.id));
+const ownDelete = await ana.c(`/api/stories/${ownStory.data.id}`, { method: "DELETE" });
+check("borrar historia propia", ownDelete.status === 200 &&
+  !(await ana.c("/api/stories")).data.stories.some(s => s.id === ownStory.data.id));
+const storyForFounder = await ana.c("/api/stories", { method: "POST", body: { body: "la borra el fundador" } });
+const founderDelete = await founderClient(`/api/stories/${storyForFounder.data.id}`, { method: "DELETE" });
+check("fundador puede borrar cualquier historia", founderDelete.status === 200 &&
+  !(await ana.c("/api/stories")).data.stories.some(s => s.id === storyForFounder.data.id));
+const missingDelete = await ana.c("/api/stories/999999", { method: "DELETE" });
+check("borrar historia inexistente da 404", missingDelete.status === 404);
+const appJs11 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+check("cliente: botón borrar historia con confirmación (propia o fundador)",
+  appJs11.includes("deleteStory") && appJs11.includes("🗑️ Borrar") &&
+  appJs11.includes("¿Borrar esta historia?") &&
+  appJs11.includes("st.authorId === me.id || me.founder"));
+
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);

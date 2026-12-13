@@ -350,6 +350,7 @@ window.openStory = id => {
       <div class="story-view-head">
         <div class="avatar has-story">${st.authorProfileVideo ? `<video ${ndv()} src="/media/${st.authorProfileVideo}" ${st.authorPhoto ? `poster="/media/${st.authorPhoto}"` : ""} autoplay muted loop ontimeupdate="if(this.currentTime>=99){this.currentTime=0;this.play().catch(()=>{})}" playsinline preload="metadata"></video>` : st.authorPhoto ? `<img ${nd()} src="/media/${st.authorPhoto}" alt="">` : esc((st.authorName || "?")[0].toUpperCase())}</div>
         <div class="grow"><b>${esc(st.authorName)}</b><div class="muted">${timeAgo(st.createdAt)} · Historia 24 h</div></div>
+        ${st.authorId === me.id || me.founder ? `<button class="ghost small" onclick="deleteStory(${st.id})" title="Borrar historia">🗑️ Borrar</button>` : ""}
         <button class="ghost small" onclick="closeStory()" aria-label="Cerrar">✕</button>
       </div>
       ${media}
@@ -367,6 +368,17 @@ window.closeStory = () => {
   const viewer = document.getElementById("storyViewer");
   if (viewer) viewer.innerHTML = "";
   document.body.style.overflow = "";
+};
+window.deleteStory = async id => {
+  if (!confirm("¿Borrar esta historia? Ya no se verá.")) return;
+  try {
+    await api(`/api/stories/${id}`, { method: "DELETE" });
+    const index = lastStories.findIndex(st => st.id === id);
+    lastStories = lastStories.filter(st => st.id !== id);
+    if (lastStories.length) openStory(lastStories[Math.min(Math.max(index, 0), lastStories.length - 1)].id);
+    else closeStory();
+    render();
+  } catch (e) { alert(e.message); }
 };
 window.likePost = async id => { await api(`/api/posts/${id}/like`, { method: "POST", body: {} }); render(); };
 window.sharePost = async id => { await api(`/api/posts/${id}/share`, { method: "POST", body: {} }); alert("Compartido en tu muro."); render(); };

@@ -707,6 +707,16 @@ app.post("/api/stories", requireUser, async (req, res) => {
     res.json({ ok: true, id: s.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
+// Borrar historia: la propia, y el fundador puede borrar cualquiera.
+app.delete("/api/stories/:id", requireUser, async (req, res) => {
+  const id = Number(req.params.id);
+  const story = (await q("SELECT id, author_id FROM stories WHERE id=$1", [id])).rows[0];
+  if (!story) return res.status(404).json({ error: "Historia no encontrada." });
+  if (story.author_id !== req.user.id && !req.user.is_founder)
+    return res.status(403).json({ error: "Solo puedes borrar tus historias." });
+  await q("DELETE FROM stories WHERE id=$1", [id]);
+  res.json({ ok: true });
+});
 
 // ---------- Amigos ----------
 app.get("/api/people", requireUser, async (req, res) => {
