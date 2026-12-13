@@ -35,8 +35,16 @@ let pool;
 if (process.env.DATABASE_URL) {
   pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
 } else if (process.env.PG_MEM === "1") {
-  const { newDb } = await import("pg-mem");
+  const { newDb, DataType } = await import("pg-mem");
   const db = newDb();
+  // Funciones que Neon sí tiene y pg-mem no (solo pruebas locales).
+  db.public.registerFunction({ name: "length", args: [DataType.text], returns: DataType.integer,
+    implementation: (t) => String(t ?? "").length });
+  db.public.registerFunction({ name: "right", args: [DataType.text, DataType.integer], returns: DataType.text,
+    implementation: (t, n) => String(t ?? "").slice(-n) });
+  db.public.registerFunction({ name: "substring", args: [DataType.text, DataType.integer, DataType.integer],
+    returns: DataType.text,
+    implementation: (t, from, len) => String(t ?? "").slice(from - 1, from - 1 + len) });
   const adapter = db.adapters.createPg();
   pool = new adapter.Pool();
   console.warn("[db] PG_MEM=1: base en memoria (solo pruebas locales).");
@@ -165,20 +173,45 @@ async function notifyNewContent(author, { groupId = null, creatorOnly = false, s
 
 // ---------- App ----------
 const app = express();
+// Render Free = 512 MB: dos videos grandes a la vez (JSON base64 de hasta
+// ~133 MB cada uno) tiran el proceso por memoria (pasó 2026-12-13 12:58).
+// Solo UNA subida grande a la vez; la segunda espera reintentando.
+let bigUploadBusy = false;
+app.use((req, res, next) => {
+  const len = Number(req.headers["content-length"] || 0);
+  if (len <= 8 * 1024 * 1024) return next();
+  if (bigUploadBusy)
+    return res.status(503).json({ error: "Se está subiendo otro video. Espera unos segundos y reintenta." });
+  bigUploadBusy = true;
+  const release = () => { bigUploadBusy = false; };
+  res.on("finish", release); res.on("close", release);
+  next();
+});
 app.use(express.json({ limit: "150mb" })); // video de 100 MB en base64 + margen
 app.get("/health", (_req, res) => res.json({ ok: true, app: "la-plaza" }));
 
+const sessionCache = new Map(); // tokenHash -> {user, at}; 30 s
 async function currentUser(req) {
   const cookie = req.headers.cookie || "";
   const m = cookie.match(/plaza_session=([a-f0-9]+)/) ||
     String(req.headers.authorization || "").match(/^Bearer ([a-f0-9]+)$/);
   if (!m) return null;
+  const key = hashToken(m[1]), hit = sessionCache.get(key);
+  if (hit && Date.now() - hit.at < 30000) return hit.user;
   const r = await q(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
-    WHERE s.token_hash=$1 AND s.expires_at>now()`, [hashToken(m[1])]);
+    WHERE s.token_hash=$1 AND s.expires_at>now()`, [key]);
   const u = r.rows[0];
-  if (!u || u.suspended) return null;
-  return u;
+  const user = (!u || u.suspended) ? null : u;
+  if (sessionCache.size > 500) sessionCache.clear();
+  sessionCache.set(key, { user, at: Date.now() });
+  return user;
 }
+// Cualquier cambio (pago, vencer prueba, perfil) limpia la caché de sesión
+// para que se refleje al instante; las lecturas siguen saliendo de memoria.
+app.use((req, res, next) => {
+  if (req.method !== "GET") res.on("finish", () => sessionCache.clear());
+  next();
+});
 const requireUser = async (req, res, next) => {
   req.user = await currentUser(req);
   if (!req.user) return res.status(401).json({ error: "Entra con tu correo para continuar." });
@@ -328,10 +361,14 @@ app.post("/api/founder/login", async (req, res) => {
 // La foto se comprime sola en el teléfono (1600 px, JPEG 0.85); el tope del
 // servidor es solo red de seguridad para fotos que no se pudieron comprimir.
 const MAX_PHOTO = 25 * 1024 * 1024, MAX_VIDEO = 100 * 1024 * 1024;
+// Tamaño real sin decodificar: decodificar un video de 100 MB solo para
+// medirlo duplicaba la memoria y ayudó al reinicio por OOM.
+const b64Bytes = (b64) => Math.floor(b64.length * 3 / 4) -
+  (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
 async function saveMedia(userId, dataUrl, adult, priv = false) {
   const m = String(dataUrl || "").match(/^data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)$/);
   if (!m) throw new Error("Archivo no válido.");
-  const mime = m[1], bytes = Buffer.from(m[2], "base64").length;
+  const mime = m[1], bytes = b64Bytes(m[2]);
   if (mime.startsWith("image/") && bytes > MAX_PHOTO) throw new Error("La foto es demasiado pesada. Prueba con otra foto.");
   if (mime.startsWith("video/") && bytes > MAX_VIDEO) throw new Error("El video pasa de 100 MB. Elige uno más corto o de menor calidad.");
   if (!mime.startsWith("image/") && !mime.startsWith("video/")) throw new Error("Solo foto o video.");
@@ -340,7 +377,9 @@ async function saveMedia(userId, dataUrl, adult, priv = false) {
   return r.rows[0].id;
 }
 app.get("/media/:id", requireUser, async (req, res) => {
-  const r = await q("SELECT * FROM media WHERE id=$1", [Number(req.params.id) || 0]);
+  const id = Number(req.params.id) || 0;
+  const r = await q(`SELECT id,owner_id,mime,adult,private,length(data) AS b64len,
+    right(data,2) AS tail FROM media WHERE id=$1`, [id]);
   const media = r.rows[0];
   if (!media) return res.status(404).end();
   if (media.private && media.owner_id !== req.user.id && !req.user.is_founder)
@@ -370,12 +409,48 @@ app.get("/media/:id", requireUser, async (req, res) => {
   }
   const blocked = await blockedIds(req.user.id);
   if (blocked.includes(media.owner_id) && media.owner_id !== req.user.id) return res.status(403).end();
+  const total = Math.floor(Number(media.b64len) * 3 / 4) -
+    (media.tail === "==" ? 2 : String(media.tail || "").endsWith("=") ? 1 : 0);
+  const etag = `"m${media.id}-${total}"`;
   res.setHeader("Content-Type", media.mime);
   // Solo para ver en la app, nunca como archivo descargable.
   res.setHeader("Content-Disposition", "inline");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Cache-Control", media.adult ? "private, no-store" : "private, max-age=86400");
-  res.send(Buffer.from(media.data, "base64"));
+  res.setHeader("Accept-Ranges", "bytes");
+  // Adultos y privados nunca se guardan en caché (la previa de 1 s manda);
+  // lo demás es inmutable: el navegador lo reutiliza sin volver a Neon.
+  const cacheable = !media.adult && !media.private;
+  res.setHeader("Cache-Control", cacheable ? "private, max-age=31536000, immutable" : "private, no-store");
+  if (cacheable) {
+    res.setHeader("ETag", etag);
+    if (req.headers["if-none-match"] === etag) return res.status(304).end();
+  }
+  // Rango pedido (video): se baja de Neon solo ese pedazo, máximo 4 MB.
+  let start = 0, end = total - 1, partial = false;
+  const range = String(req.headers.range || "").match(/^bytes=(\d*)-(\d*)$/);
+  if (range && (range[1] || range[2])) {
+    partial = true;
+    if (!range[1]) { start = Math.max(0, total - Number(range[2])); }
+    else { start = Number(range[1]); end = range[2] ? Math.min(Number(range[2]), total - 1) : total - 1; }
+    if (start > end || start >= total) {
+      res.setHeader("Content-Range", `bytes */${total}`);
+      return res.status(416).end();
+    }
+    end = Math.min(end, start + 4 * 1024 * 1024 - 1);
+  } else if (total > 8 * 1024 * 1024 && String(media.mime).startsWith("video/")) {
+    partial = true; end = 4 * 1024 * 1024 - 1; // sin rango: primer tramo, no todo
+  }
+  const aStart = Math.floor(start / 3) * 3;
+  const aEnd = Math.ceil((end + 1) / 3) * 3;
+  const slice = (await q("SELECT substring(data from $2 for $3) AS part FROM media WHERE id=$1",
+    [media.id, aStart / 3 * 4 + 1, (aEnd - aStart) / 3 * 4])).rows[0]?.part || "";
+  const buf = Buffer.from(slice, "base64").subarray(start - aStart, start - aStart + (end - start + 1));
+  if (partial) {
+    res.status(206);
+    res.setHeader("Content-Range", `bytes ${start}-${end}/${total}`);
+  }
+  res.setHeader("Content-Length", buf.length);
+  res.send(buf);
 });
 app.post("/api/me/photo", requireUser, async (req, res) => {
   try {
@@ -404,7 +479,7 @@ app.post("/api/me/profile-video", requireUser, async (req, res) => {
     const effectiveDuration = Math.min(duration, 99);
     const match = String(req.body.dataUrl || "").match(/^data:(video\/[\w.+;-]+);base64,([A-Za-z0-9+/=]+)$/);
     if (!match) return res.status(400).json({ error: "Sube un video válido para tu perfil." });
-    const bytes = Buffer.from(match[2], "base64").length;
+    const bytes = b64Bytes(match[2]);
     if (bytes > 50 * 1024 * 1024)
       return res.status(400).json({ error: "El video de perfil pasa de 50 MB. Elige uno de menor calidad." });
     const id = await saveMedia(req.user.id, req.body.dataUrl, false);
@@ -444,7 +519,7 @@ app.post("/api/me/cover-video", requireUser, async (req, res) => {
       return res.status(400).json({ error: "No se pudo leer la duración del video de portada." });
     const match = String(req.body.dataUrl || "").match(/^data:(video\/[\w.+;-]+);base64,([A-Za-z0-9+/=]+)$/);
     if (!match) return res.status(400).json({ error: "Sube un video válido para tu portada." });
-    const bytes = Buffer.from(match[2], "base64").length;
+    const bytes = b64Bytes(match[2]);
     if (bytes > 50 * 1024 * 1024)
       return res.status(400).json({ error: "El video de portada pasa de 50 MB. Elige uno de menor calidad." });
     const id = await saveMedia(req.user.id, req.body.dataUrl, false);
@@ -544,6 +619,18 @@ function postView(p, viewer) {
     sharedPostId: p.shared_post_id, creatorId: p.creator_id || null, creatorCode: p.creator_code || null, creatorPrice: p.creator_price || null, subscribed: !!p.subscribed, previewUsed: !!p.preview_used, likes: Number(p.likes || 0), comments: Number(p.comments || 0),
     likedByMe: !!p.liked_by_me, createdAt: p.created_at };
 }
+// Conteos de Me gusta/comentarios en 2 consultas (antes 2 por publicación).
+async function addPostCounts(rows) {
+  if (!rows.length) return;
+  const inList = `(${[...rows.map(p => Number(p.id)).filter(Boolean), 0].join(",")})`;
+  const likes = (await q(`SELECT post_id, COUNT(*)::int AS n FROM likes
+    WHERE post_id IN ${inList} GROUP BY post_id`)).rows;
+  const comments = (await q(`SELECT post_id, COUNT(*)::int AS n FROM comments
+    WHERE post_id IN ${inList} AND hidden=FALSE GROUP BY post_id`)).rows;
+  const lBy = new Map(likes.map(r => [r.post_id, r.n]));
+  const cBy = new Map(comments.map(r => [r.post_id, r.n]));
+  for (const p of rows) { p.likes = lBy.get(p.id) || 0; p.comments = cBy.get(p.id) || 0; }
+}
 const POST_SQL = `SELECT p.*, u.name AS author_name, u.photo_media_id AS author_photo, u.profile_video_media_id AS author_profile_video,
   u.premium_until AS author_premium_until, g.name AS group_name, m.mime AS media_mime, cr.code AS creator_code, cr.price_mxn AS creator_price, (cs.id IS NOT NULL) AS subscribed,
   (ml.user_id IS NOT NULL) AS liked_by_me, (ap.user_id IS NOT NULL) AS preview_used
@@ -567,10 +654,7 @@ app.get("/api/feed", requireUser, async (req, res) => {
   if (req.query.groupId) { params.push(Number(req.query.groupId)); sql += ` AND p.group_id=$${params.length}`; }
   sql += " ORDER BY p.created_at DESC LIMIT 50";
   const rows = (await q(sql, params)).rows;
-  for (const p of rows) {
-    p.likes = (await q("SELECT COUNT(*)::int AS n FROM likes WHERE post_id=$1", [p.id])).rows[0].n;
-    p.comments = (await q("SELECT COUNT(*)::int AS n FROM comments WHERE post_id=$1 AND hidden=FALSE", [p.id])).rows[0].n;
-  }
+  await addPostCounts(rows);
   res.json({ posts: rows.map(p => postView(p, req.user)) });
 });
 

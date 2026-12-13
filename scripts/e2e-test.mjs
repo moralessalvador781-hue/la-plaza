@@ -655,6 +655,21 @@ check("servidor: media solo inline, no descargable",
   mediaResp.status === 200 &&
   (mediaResp.headers.get("content-disposition") || "").startsWith("inline") &&
   mediaResp.headers.get("x-content-type-options") === "nosniff");
+// Media por rangos (memoria Render / transferencia Neon): pedazo exacto + ETag
+const bigMediaId = (await ana.c("/api/feed")).data.posts.find(p => p.body === "foto pesada")?.mediaId;
+const rangeResp = await fetch(BASE + "/media/" + bigMediaId,
+  { headers: { Authorization: "Bearer " + (ana.r2.data.token || ""), Range: "bytes=10-13" } });
+const rangeBuf = Buffer.from(await rangeResp.arrayBuffer());
+check("media: rango devuelve 206 con el pedazo exacto",
+  rangeResp.status === 206 && rangeBuf.length === 4 && rangeBuf.every(b => b === 7) &&
+  (rangeResp.headers.get("content-range") || "").startsWith("bytes 10-13/"));
+const fullBig = await fetch(BASE + "/media/" + bigMediaId,
+  { headers: { Authorization: "Bearer " + (ana.r2.data.token || "") } });
+const etag = fullBig.headers.get("etag");
+await fullBig.arrayBuffer();
+const etagResp = etag ? await fetch(BASE + "/media/" + bigMediaId,
+  { headers: { Authorization: "Bearer " + (ana.r2.data.token || ""), "If-None-Match": etag } }) : null;
+check("media: ETag evita bajar de nuevo (304)", !!etag && etagResp.status === 304);
 check("ver y publicar sigue funcionando tras el bloqueo",
   (await ana.c("/api/posts", { method: "POST", body: { body: "sigo publicando", dataUrl: png } })).status === 200 &&
   (await ana.c("/api/feed")).status === 200);

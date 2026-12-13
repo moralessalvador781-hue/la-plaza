@@ -762,7 +762,7 @@ window.flipCallCamera = async () => {
 };
 // Llamada entrante: sondeo cada 3 segundos mientras hay sesión.
 async function pollIncomingCalls() {
-  if (!me || callState || document.getElementById("incomingCall")) return;
+  if (!me || callState || document.hidden || document.getElementById("incomingCall")) return;
   try {
     const d = await api("/api/calls/incoming");
     const c = (d.incoming || []).find(x => !seenIncoming.has(x.callId));
@@ -784,7 +784,7 @@ async function pollIncomingCalls() {
 }
 function startCallPolling() {
   if (incomingTimer) return;
-  incomingTimer = setInterval(pollIncomingCalls, 3000);
+  incomingTimer = setInterval(pollIncomingCalls, 5000);
   pollIncomingCalls();
 }
 
