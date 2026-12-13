@@ -7,7 +7,7 @@ import express from "express";
 import pg from "pg";
 import Stripe from "stripe";
 import webpush from "web-push";
-import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -365,6 +365,32 @@ const MAX_PHOTO = 25 * 1024 * 1024, MAX_VIDEO = 100 * 1024 * 1024;
 // medirlo duplicaba la memoria y ayudó al reinicio por OOM.
 const b64Bytes = (b64) => Math.floor(b64.length * 3 / 4) -
   (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
+// Backblaze B2 (compatible S3): los medios viven fuera de Neon para no quemar
+// su transferencia. Sin llaves B2_* en el entorno, todo sigue en base64.
+const B2 = (process.env.B2_BUCKET && process.env.B2_KEY_ID && process.env.B2_APP_KEY)
+  ? { bucket: process.env.B2_BUCKET, keyId: process.env.B2_KEY_ID, appKey: process.env.B2_APP_KEY,
+      endpoint: (process.env.B2_ENDPOINT || "https://s3.us-west-004.backblazeb2.com").replace(/\/$/, ""),
+      region: process.env.B2_REGION || "us-west-004" }
+  : null;
+async function b2Fetch(method, key, { body = null, contentType = "", range = "" } = {}) {
+  const url = new URL(`${B2.endpoint}/${B2.bucket}/${key}`);
+  const now = new Date(), amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, ""), date = amzDate.slice(0, 8);
+  const payloadHash = createHash("sha256").update(body || "").digest("hex");
+  const headers = { host: url.host, "x-amz-content-sha256": payloadHash, "x-amz-date": amzDate };
+  if (contentType) headers["content-type"] = contentType;
+  if (range) headers.range = range;
+  const signed = Object.keys(headers).sort();
+  const canonical = [method, url.pathname, "", signed.map(h => `${h}:${headers[h]}\n`).join(""),
+    signed.join(";"), payloadHash].join("\n");
+  const scope = `${date}/${B2.region}/s3/aws4_request`;
+  const toSign = ["AWS4-HMAC-SHA256", amzDate, scope,
+    createHash("sha256").update(canonical).digest("hex")].join("\n");
+  const hmac = (k, s) => createHmac("sha256", k).update(s).digest();
+  const signingKey = hmac(hmac(hmac(hmac("AWS4" + B2.appKey, date), B2.region), "s3"), "aws4_request");
+  headers.authorization = `AWS4-HMAC-SHA256 Credential=${B2.keyId}/${scope}, ` +
+    `SignedHeaders=${signed.join(";")}, Signature=${createHmac("sha256", signingKey).update(toSign).digest("hex")}`;
+  return fetch(url, { method, headers, body });
+}
 async function saveMedia(userId, dataUrl, adult, priv = false) {
   const m = String(dataUrl || "").match(/^data:([\w/+.-]+);base64,([A-Za-z0-9+/=]+)$/);
   if (!m) throw new Error("Archivo no válido.");
@@ -372,13 +398,28 @@ async function saveMedia(userId, dataUrl, adult, priv = false) {
   if (mime.startsWith("image/") && bytes > MAX_PHOTO) throw new Error("La foto es demasiado pesada. Prueba con otra foto.");
   if (mime.startsWith("video/") && bytes > MAX_VIDEO) throw new Error("El video pasa de 100 MB. Elige uno más corto o de menor calidad.");
   if (!mime.startsWith("image/") && !mime.startsWith("video/")) throw new Error("Solo foto o video.");
-  const r = await q("INSERT INTO media (owner_id,mime,data,adult,private) VALUES ($1,$2,$3,$4,$5) RETURNING id",
-    [userId, mime, m[2], !!adult, !!priv]);
+  if (B2) {
+    const r = await q("INSERT INTO media (owner_id,mime,data,adult,private,size_bytes) VALUES ($1,$2,'',$3,$4,$5) RETURNING id",
+      [userId, mime, !!adult, !!priv, bytes]);
+    const id = r.rows[0].id, key = `media/${id}`;
+    try {
+      const up = await b2Fetch("PUT", key, { body: Buffer.from(m[2], "base64"), contentType: mime });
+      if (!up.ok) throw new Error("B2 " + up.status);
+      await q("UPDATE media SET storage_key=$2 WHERE id=$1", [id, key]);
+      return id;
+    } catch (e) { // si B2 falla, el medio se guarda en la base como antes
+      console.error("[b2] subida falló, respaldo en base:", e.message);
+      await q("UPDATE media SET data=$2 WHERE id=$1", [id, m[2]]);
+      return id;
+    }
+  }
+  const r = await q("INSERT INTO media (owner_id,mime,data,adult,private,size_bytes) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
+    [userId, mime, m[2], !!adult, !!priv, bytes]);
   return r.rows[0].id;
 }
 app.get("/media/:id", requireUser, async (req, res) => {
   const id = Number(req.params.id) || 0;
-  const r = await q(`SELECT id,owner_id,mime,adult,private,length(data) AS b64len,
+  const r = await q(`SELECT id,owner_id,mime,adult,private,storage_key,size_bytes,length(data) AS b64len,
     right(data,2) AS tail FROM media WHERE id=$1`, [id]);
   const media = r.rows[0];
   if (!media) return res.status(404).end();
@@ -409,6 +450,28 @@ app.get("/media/:id", requireUser, async (req, res) => {
   }
   const blocked = await blockedIds(req.user.id);
   if (blocked.includes(media.owner_id) && media.owner_id !== req.user.id) return res.status(403).end();
+  if (media.storage_key && B2) {
+    // El archivo vive en B2: se sirve por pedazos (Range) sin pasar por Neon.
+    const cacheableB2 = !media.adult && !media.private;
+    const etagB2 = `"m${media.id}-${media.size_bytes || 0}"`;
+    res.setHeader("Content-Type", media.mime);
+    res.setHeader("Content-Disposition", "inline");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Cache-Control", cacheableB2 ? "private, max-age=31536000, immutable" : "private, no-store");
+    if (cacheableB2) {
+      res.setHeader("ETag", etagB2);
+      if (req.headers["if-none-match"] === etagB2) return res.status(304).end();
+    }
+    const up = await b2Fetch("GET", media.storage_key, { range: String(req.headers.range || "") });
+    if (!up.ok && up.status !== 206) return res.status(502).end();
+    res.status(up.status === 206 ? 206 : 200);
+    for (const h of ["content-length", "content-range"]) {
+      const v = up.headers.get(h); if (v) res.setHeader(h, v);
+    }
+    const { Readable } = await import("node:stream");
+    return Readable.fromWeb(up.body).pipe(res);
+  }
   const total = Math.floor(Number(media.b64len) * 3 / 4) -
     (media.tail === "==" ? 2 : String(media.tail || "").endsWith("=") ? 1 : 0);
   const etag = `"m${media.id}-${total}"`;

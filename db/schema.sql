@@ -79,6 +79,10 @@ CREATE TABLE IF NOT EXISTS adult_previews (
   PRIMARY KEY (user_id, post_id));
 -- Creadoras (tipo OnlyFans): comisión 21% Salvador / 79% creadora.
 ALTER TABLE media ADD COLUMN IF NOT EXISTS private BOOLEAN NOT NULL DEFAULT FALSE;
+-- Medios fuera de la base (Backblaze B2): si storage_key existe, data va vacío
+-- y el archivo vive en B2; la transferencia ya no sale de Neon.
+ALTER TABLE media ADD COLUMN IF NOT EXISTS storage_key TEXT;
+ALTER TABLE media ADD COLUMN IF NOT EXISTS size_bytes BIGINT;
 ALTER TABLE posts ADD COLUMN IF NOT EXISTS creator_id INT REFERENCES users(id) ON DELETE CASCADE;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id INT REFERENCES media(id);
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS price_mxn INT;
