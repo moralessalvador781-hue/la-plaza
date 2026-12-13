@@ -113,6 +113,7 @@ window.doSearch = term => { searchTerm = term.trim(); view = "search"; render();
 async function render() {
   try { if (!me) me = (await api("/api/me")).user; } catch { me = null; }
   if (!me) return loginView();
+  startCallPolling();
   ({ feed: feedView, welcome: welcomeView, dating: datingView, swing: swingView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
      alerts: alertsView, profile: profileView, search: searchView }[view] || feedView)();
 }
@@ -416,6 +417,7 @@ async function peopleView() {
       : u.received ? `<button class="small" onclick="acceptFriend(${u.id})">Aceptar</button>`
       : u.sent ? `<span class="muted">Solicitud enviada</span>`
       : `<button class="small" onclick="addFriend(${u.id})">Agregar</button>`}
+    <button class="small" onclick="startVideoCall(${u.id},'${esc(u.name)}')">📹 Videollamada</button>
     <button class="ghost small" onclick="blockUser(${u.id})">Bloquear</button>
     <button class="ghost small" onclick="reportTarget('user',${u.id})">🚩</button></div>`).join("")
     || '<div class="card muted">Todavía no hay más gente. Invita a tus amigos.</div>'));
@@ -460,7 +462,8 @@ async function messagesView() {
 window.openChat = (id, name) => { chatWith = { id, name }; view = "messages"; render(); };
 async function chatView() {
   const d = await api(`/api/messages/${chatWith.id}`);
-  shell(`<h2>${esc(chatWith.name)}</h2>` + d.messages.map(m =>
+  shell(`<div class="row"><h2 class="grow">${esc(chatWith.name)}</h2>
+    <button class="small" onclick="startVideoCall(${chatWith.id},'${esc(chatWith.name)}')">📹 Videollamada</button></div>` + d.messages.map(m =>
     `<div class="msg ${m.mine ? "mine" : ""}">${esc(m.body)}
      ${m.locked ? `<div class="covered">🔞 Mensaje pagado<br><b>$${m.price} para destaparlo</b><br>
        <button class="small" onclick="unlockMsg(${m.id})">Pagar $${m.price}</button><div id="unlock-${m.id}"></div></div>`
@@ -474,6 +477,171 @@ async function chatView() {
 }
 window.sendMsg = async () => { try { await api(`/api/messages/${chatWith.id}`, { method: "POST",
   body: { body: document.getElementById("msgBody").value } }); render(); } catch (e) { alert(e.message); } };
+
+// ---------- Videollamadas (WebRTC) ----------
+// Entre todos los usuarios; al fundador solo quien él acepte (lo valida
+// el servidor). Señalización propia por sondeo; audio/video directo
+// entre teléfonos con STUN público.
+let callState = null, callPollTimer = null, incomingTimer = null, seenIncoming = new Set();
+const RTC_CONFIG = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }] };
+function callOverlay(title, status) {
+  let el = document.getElementById("callOverlay");
+  if (!el) { el = document.createElement("div"); el.id = "callOverlay"; el.className = "call-overlay"; document.body.appendChild(el); }
+  el.innerHTML = `<div class="call-card">
+    <h2>📹 ${esc(title)}</h2><p class="muted" id="callStatus">${esc(status)}</p>
+    <video id="remoteVideo" class="call-remote" autoplay playsinline></video>
+    <video id="localVideo" class="call-local" autoplay muted playsinline></video>
+    <div class="row" style="justify-content:center;margin-top:12px">
+      <button class="ghost" onclick="toggleCallMute()" id="muteBtn">🔇 Silenciar</button>
+      <button class="ghost" onclick="toggleCallCam()" id="camBtn">📷 Apagar cámara</button>
+      <button style="background:#dc2626" onclick="hangUpCall()">📞 Colgar</button>
+    </div></div>`;
+  return el;
+}
+function closeCallOverlay() { document.getElementById("callOverlay")?.remove(); }
+function setCallStatus(t) { const el = document.getElementById("callStatus"); if (el) el.textContent = t; }
+async function setupPeer(callId) {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  const pc = new RTCPeerConnection(RTC_CONFIG);
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  pc.ontrack = e => { const v = document.getElementById("remoteVideo"); if (v && e.streams[0]) v.srcObject = e.streams[0]; setCallStatus("En llamada"); };
+  pc.onicecandidate = e => { if (e.candidate)
+    api(`/api/calls/${callId}/ice`, { method: "POST", body: { candidate: e.candidate.toJSON() } }).catch(() => {}); };
+  pc.onconnectionstatechange = () => {
+    if (["disconnected", "failed", "closed"].includes(pc.connectionState) && callState) setCallStatus("Conexión perdida…");
+  };
+  callState = { callId, pc, stream, answered: false };
+  const lv = document.getElementById("localVideo"); if (lv) lv.srcObject = stream;
+  clearInterval(callPollTimer);
+  callPollTimer = setInterval(pollCallState, 1500);
+  return pc;
+}
+async function pollCallState() {
+  if (!callState) return;
+  try {
+    const d = await api(`/api/calls/${callState.callId}/state`);
+    if (d.answer && !callState.answered) {
+      callState.answered = true;
+      await callState.pc.setRemoteDescription(new RTCSessionDescription(d.answer));
+      setCallStatus("Conectando…");
+    }
+    for (const cand of d.ice || []) {
+      try { await callState.pc.addIceCandidate(new RTCIceCandidate(cand)); } catch {}
+    }
+    if (["rejected", "cancelled", "ended"].includes(d.status)) {
+      const msg = d.status === "rejected" ? "Llamada rechazada." : "Llamada terminada.";
+      endCallLocal(); alert(msg);
+    }
+  } catch { /* llamada vencida o sin señal: se sigue intentando */ }
+}
+function endCallLocal() {
+  clearInterval(callPollTimer); callPollTimer = null;
+  if (callState) {
+    callState.stream?.getTracks().forEach(t => t.stop());
+    try { callState.pc.close(); } catch {}
+    callState = null;
+  }
+  closeCallOverlay();
+}
+window.startVideoCall = async (userId, name) => {
+  if (callState) return alert("Ya estás en una videollamada.");
+  if (!navigator.mediaDevices?.getUserMedia) return alert("Tu teléfono no permite videollamadas aquí.");
+  callOverlay(name, "Llamando…");
+  try {
+    // Primero se crea la llamada con una oferta temporal no: se genera la
+    // oferta real y luego se registra; el id llega del servidor.
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    const lv = document.getElementById("localVideo"); if (lv) lv.srcObject = stream;
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    let created;
+    try {
+      created = await api("/api/calls", { method: "POST", body: { toUserId: userId, offer: pc.localDescription.toJSON() } });
+    } catch (e) {
+      stream.getTracks().forEach(t => t.stop()); pc.close(); closeCallOverlay();
+      return alert(e.message);
+    }
+    // Reusar la conexión ya creada con la oferta enviada.
+    callState = { callId: created.callId, pc, stream, answered: false };
+    pc.ontrack = e => { const v = document.getElementById("remoteVideo"); if (v && e.streams[0]) v.srcObject = e.streams[0]; setCallStatus("En llamada"); };
+    pc.onicecandidate = e => { if (e.candidate)
+      api(`/api/calls/${created.callId}/ice`, { method: "POST", body: { candidate: e.candidate.toJSON() } }).catch(() => {}); };
+    clearInterval(callPollTimer);
+    callPollTimer = setInterval(pollCallState, 1500);
+    setCallStatus("Llamando… esperando que conteste");
+  } catch (e) {
+    endCallLocal();
+    alert("No se pudo iniciar la videollamada. Revisa el permiso de cámara y micrófono.");
+  }
+};
+window.acceptVideoCall = async (callId, fromName) => {
+  document.getElementById("incomingCall")?.remove();
+  if (callState) return;
+  const incoming = window._incomingCall;
+  if (!incoming || incoming.callId !== callId) return;
+  callOverlay(fromName, "Conectando…");
+  try {
+    const pc = await setupPeer(callId);
+    await pc.setRemoteDescription(new RTCSessionDescription(incoming.offer));
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    callState.answered = true;
+    await api(`/api/calls/${callId}/answer`, { method: "POST", body: { answer: pc.localDescription.toJSON() } });
+    setCallStatus("En llamada");
+  } catch {
+    endCallLocal();
+    alert("No se pudo contestar. Revisa el permiso de cámara y micrófono.");
+  }
+};
+window.rejectVideoCall = async (callId) => {
+  document.getElementById("incomingCall")?.remove();
+  try { await api(`/api/calls/${callId}/end`, { method: "POST", body: { action: "reject" } }); } catch {}
+};
+window.hangUpCall = async () => {
+  if (!callState) return closeCallOverlay();
+  const id = callState.callId;
+  try { await api(`/api/calls/${id}/end`, { method: "POST", body: { action: "hangup" } }); } catch {}
+  endCallLocal();
+};
+window.toggleCallMute = () => {
+  const t = callState?.stream?.getAudioTracks()[0]; if (!t) return;
+  t.enabled = !t.enabled;
+  const b = document.getElementById("muteBtn"); if (b) b.textContent = t.enabled ? "🔇 Silenciar" : "🔊 Activar micrófono";
+};
+window.toggleCallCam = () => {
+  const t = callState?.stream?.getVideoTracks()[0]; if (!t) return;
+  t.enabled = !t.enabled;
+  const b = document.getElementById("camBtn"); if (b) b.textContent = t.enabled ? "📷 Apagar cámara" : "📷 Encender cámara";
+};
+// Llamada entrante: sondeo cada 3 segundos mientras hay sesión.
+async function pollIncomingCalls() {
+  if (!me || callState || document.getElementById("incomingCall")) return;
+  try {
+    const d = await api("/api/calls/incoming");
+    const c = (d.incoming || []).find(x => !seenIncoming.has(x.callId));
+    if (!c) return;
+    seenIncoming.add(c.callId);
+    window._incomingCall = c;
+    const el = document.createElement("div");
+    el.id = "incomingCall"; el.className = "call-overlay";
+    el.innerHTML = `<div class="call-card center">
+      <h2>📹 Videollamada entrante</h2>
+      <p><b>${esc(c.fromName)}</b> te está llamando por video.</p>
+      <div class="row" style="justify-content:center;margin-top:14px">
+        <button style="background:#16a34a" onclick="acceptVideoCall('${c.callId}','${esc(c.fromName)}')">✅ Contestar</button>
+        <button style="background:#dc2626" onclick="rejectVideoCall('${c.callId}')">❌ Rechazar</button>
+      </div></div>`;
+    document.body.appendChild(el);
+    setTimeout(() => document.getElementById("incomingCall")?.remove(), 45000);
+  } catch {}
+}
+function startCallPolling() {
+  if (incomingTimer) return;
+  incomingTimer = setInterval(pollIncomingCalls, 3000);
+  pollIncomingCalls();
+}
 
 // ---------- Avisos ----------
 async function alertsView() {
@@ -571,12 +739,14 @@ async function profileView() {
                     <input id="photoFile" type="file" accept="image/*" style="display:none" onchange="savePhotoOnly(this)">
                     <input id="profileVideoFile" type="file" accept="video/*" style="display:none" onchange="saveProfileVideoOnly(this)">`
             : d.isFriend ? `<button onclick="openChat(${u.id},'${esc(u.name)}')">💬 Mensaje</button>
+                    <button onclick="startVideoCall(${u.id},'${esc(u.name)}')">📹 Videollamada</button>
                     <button class="ghost" onclick="blockUser(${u.id})">Bloquear</button>`
             : d.received ? `<button onclick="acceptFriend(${u.id})">✓ Aceptar solicitud</button>
                     <button class="ghost" onclick="blockUser(${u.id})">Bloquear</button>`
             : d.sent ? `<button class="ghost" disabled>Solicitud enviada</button>
                     <button class="ghost" onclick="blockUser(${u.id})">Bloquear</button>`
             : `<button onclick="addFriend(${u.id})">➕ Agregar amigo</button>
+               <button onclick="startVideoCall(${u.id},'${esc(u.name)}')">📹 Videollamada</button>
                <button class="ghost" onclick="reportTarget('user',${u.id})">🚩 Reportar</button>`}
         </div>
         <div class="profile-tabs">

@@ -570,5 +570,61 @@ check("panel del fundador: 📣 Mensaje a todos y chat sin respuesta bloqueado",
   appJs8.includes("📣 Mensaje a todos") && appJs8.includes("sendBroadcast") &&
   appJs8.includes("/api/admin/broadcast") && appJs8.includes("canReply"));
 
+// ---------- 📹 Videollamadas entre todos; al fundador solo quien él acepte ----------
+const call1 = await register("call1@test.mx", "Llamante Uno");
+const call2 = await register("call2@test.mx", "Llamante Dos");
+const fakeOffer = { type: "offer", sdp: "v=0 oferta-falsa" };
+const fakeAnswer = { type: "answer", sdp: "v=0 respuesta-falsa" };
+// Sin ser amigos: se puede llamar entre todos los usuarios
+const callStart = await call1.c("/api/calls", { method: "POST",
+  body: { toUserId: call2.r2.data.user.id, offer: fakeOffer } });
+check("videollamada entre usuarios sin ser amigos", callStart.status === 200 && !!callStart.data.callId);
+const incoming = await call2.c("/api/calls/incoming");
+const inc = incoming.data.incoming.find(c => c.callId === callStart.data.callId);
+check("llamada entrante con aviso y oferta", !!inc && inc.fromName === "Llamante Uno" && inc.offer.sdp.includes("oferta"));
+const callAlerts = await call2.c("/api/notifications");
+check("aviso de videollamada entrante", callAlerts.data.notifications.some(n => n.kind === "call"));
+const answered = await call2.c(`/api/calls/${callStart.data.callId}/answer`, { method: "POST", body: { answer: fakeAnswer } });
+check("contestar la videollamada", answered.status === 200);
+await call1.c(`/api/calls/${callStart.data.callId}/ice`, { method: "POST", body: { candidate: { candidate: "cand-1" } } });
+await call2.c(`/api/calls/${callStart.data.callId}/ice`, { method: "POST", body: { candidate: { candidate: "cand-2" } } });
+const state1 = await call1.c(`/api/calls/${callStart.data.callId}/state`);
+check("quien llama recibe respuesta y candidatos ICE", state1.data.status === "active" &&
+  state1.data.answer.sdp.includes("respuesta") && state1.data.ice.some(c => c.candidate === "cand-2"));
+const state2 = await call2.c(`/api/calls/${callStart.data.callId}/state`);
+check("quien contesta recibe candidatos ICE", state2.data.ice.some(c => c.candidate === "cand-1"));
+const hung = await call1.c(`/api/calls/${callStart.data.callId}/end`, { method: "POST", body: { action: "hangup" } });
+check("colgar la videollamada", hung.status === 200 && hung.data.status === "ended");
+// Rechazar
+const callStart2 = await call1.c("/api/calls", { method: "POST",
+  body: { toUserId: call2.r2.data.user.id, offer: fakeOffer } });
+const rejected = await call2.c(`/api/calls/${callStart2.data.callId}/end`, { method: "POST", body: { action: "reject" } });
+check("rechazar la videollamada", rejected.data.status === "rejected");
+const stateRej = await call1.c(`/api/calls/${callStart2.data.callId}/state`);
+check("quien llama ve el rechazo", stateRej.data.status === "rejected");
+// Al fundador: sin aceptación no; aceptado sí; el fundador llama a quien quiera
+const callFounderDenied = await call1.c("/api/calls", { method: "POST",
+  body: { toUserId: founderId, offer: fakeOffer } });
+check("sin aceptación no puede videollamar al fundador", callFounderDenied.status === 403);
+const callByFounder = await founderAgain("/api/calls", { method: "POST",
+  body: { toUserId: call1.r2.data.user.id, offer: fakeOffer } });
+check("el fundador sí puede videollamar a quien quiera", callByFounder.status === 200);
+const callToBc2 = await bc2.c("/api/calls", { method: "POST",
+  body: { toUserId: founderId, offer: fakeOffer } });
+check("quien el fundador aceptó como amigo sí puede videollamarlo", callToBc2.status === 200);
+// Bloqueado no llama
+await call2.c(`/api/blocks/${call1.r2.data.user.id}`, { method: "POST", body: {} });
+const callBlocked = await call1.c("/api/calls", { method: "POST",
+  body: { toUserId: call2.r2.data.user.id, offer: fakeOffer } });
+check("bloqueado no puede videollamar", callBlocked.status === 403);
+const appJs9 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
+const css9 = await fetch(BASE + "/styles.css").then(r => r.text()).catch(() => "");
+check("cliente: botón videollamada, entrante, contestar/rechazar/colgar",
+  appJs9.includes("startVideoCall") && appJs9.includes("Videollamada entrante") &&
+  appJs9.includes("acceptVideoCall") && appJs9.includes("rejectVideoCall") &&
+  appJs9.includes("hangUpCall") && appJs9.includes("RTCPeerConnection") &&
+  appJs9.includes("getUserMedia") && css9.includes(".call-overlay"));
+
+
 console.log(`\nE2E: ${pass} ok, ${fail} fallos`);
 process.exit(fail ? 1 : 0);

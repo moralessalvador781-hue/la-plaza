@@ -843,6 +843,83 @@ app.post("/api/messages/:id", requireUser, async (req, res) => {
   res.json({ ok: true, id: m.id });
 });
 
+// ---------- Videollamadas (WebRTC, señalización propia) ----------
+// Entre TODOS los usuarios, no solo amigos. Al fundador se mantiene su
+// regla: solo lo llama quien él acepte como amigo o a quien él haya
+// escrito directamente. El fundador sí puede llamar a quien quiera.
+// La señalización vive en memoria (oferta/respuesta/candidatos ICE por
+// sondeo); el audio y video van directo entre teléfonos (WebRTC + STUN
+// público). Sin servidor TURN: en redes muy cerradas puede no conectar.
+const calls = new Map(); // id -> {id,from,to,fromName,offer,answer,status,iceForCaller:[],iceForCallee:[],createdAt}
+const cleanCalls = () => { const t = Date.now();
+  for (const [id, c] of calls) if (t - c.createdAt > 5 * 60 * 1000) calls.delete(id); };
+async function canCall(caller, recipientId) {
+  if (caller.id === recipientId) return false;
+  const rec = (await q("SELECT is_founder FROM users WHERE id=$1 AND suspended=FALSE", [recipientId])).rows[0];
+  if (!rec) return false;
+  if (caller.is_founder) return true;
+  if (rec.is_founder) return canWriteToFounder(caller.id, recipientId);
+  return true; // entre todos los usuarios
+}
+app.post("/api/calls", requireUser, async (req, res) => {
+  cleanCalls();
+  const to = Number(req.body.toUserId);
+  const offer = req.body.offer;
+  if (!to || !offer?.sdp) return res.status(400).json({ error: "Falta a quién llamar." });
+  const recipient = (await q("SELECT is_founder FROM users WHERE id=$1 AND suspended=FALSE", [to])).rows[0];
+  if (!recipient) return res.status(404).json({ error: "Usuario no encontrado." });
+  if (!(await canCall(req.user, to)))
+    return res.status(403).json({ error: "Salvador solo recibe videollamadas de quien él acepte como amigo o a quien él escriba primero." });
+  const blocked = await blockedIds(req.user.id);
+  if (blocked.includes(to)) return res.status(403).json({ error: "No puedes llamar a esta persona." });
+  const id = randomBytes(12).toString("hex");
+  calls.set(id, { id, from: req.user.id, to, fromName: req.user.name,
+    offer, answer: null, status: "ringing", iceForCaller: [], iceForCallee: [], createdAt: Date.now() });
+  await notify(to, "call", `📹 ${req.user.name} te está llamando por video.`, "messages");
+  res.json({ ok: true, callId: id });
+});
+app.get("/api/calls/incoming", requireUser, async (req, res) => {
+  cleanCalls();
+  const incoming = [...calls.values()]
+    .filter(c => c.to === req.user.id && c.status === "ringing")
+    .map(c => ({ callId: c.id, fromId: c.from, fromName: c.fromName, offer: c.offer }));
+  res.json({ incoming });
+});
+const getCall = (req, res) => {
+  cleanCalls();
+  const c = calls.get(req.params.id);
+  if (!c || (c.from !== req.user.id && c.to !== req.user.id)) {
+    res.status(404).json({ error: "Llamada no encontrada." }); return null;
+  }
+  return c;
+};
+app.post("/api/calls/:id/answer", requireUser, async (req, res) => {
+  const c = getCall(req, res); if (!c) return;
+  if (c.to !== req.user.id) return res.status(403).json({ error: "Solo quien recibe puede contestar." });
+  if (!req.body.answer?.sdp) return res.status(400).json({ error: "Falta la respuesta." });
+  c.answer = req.body.answer; c.status = "active";
+  res.json({ ok: true });
+});
+app.post("/api/calls/:id/ice", requireUser, async (req, res) => {
+  const c = getCall(req, res); if (!c) return;
+  const cand = req.body.candidate;
+  if (cand) (c.from === req.user.id ? c.iceForCallee : c.iceForCaller).push(cand);
+  res.json({ ok: true });
+});
+app.get("/api/calls/:id/state", requireUser, async (req, res) => {
+  const c = getCall(req, res); if (!c) return;
+  const mine = c.from === req.user.id;
+  const ice = mine ? c.iceForCaller.splice(0) : c.iceForCallee.splice(0);
+  res.json({ status: c.status, answer: mine ? c.answer : null, ice });
+});
+app.post("/api/calls/:id/end", requireUser, async (req, res) => {
+  const c = getCall(req, res); if (!c) return;
+  const action = clean(req.body.action, 20);
+  c.status = action === "reject" && c.to === req.user.id ? "rejected"
+    : action === "cancel" && c.from === req.user.id ? "cancelled" : "ended";
+  res.json({ ok: true, status: c.status });
+});
+
 // ---------- Notificaciones, reportes, bloqueos ----------
 app.get("/api/notifications", requireUser, async (req, res) => {
   const rows = (await q("SELECT * FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50", [req.user.id])).rows;
