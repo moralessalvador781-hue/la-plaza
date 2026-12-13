@@ -165,8 +165,7 @@ label.check input{width:auto;margin-top:3px}
 .profile-video-preview{width:180px;height:180px;object-fit:cover;border-radius:50%;display:block;margin:8px auto;background:#000}
 .grid3 .cell .grid-video{width:100%;height:110px;object-fit:cover;display:block;background:#000}
 
-/* La Colonia Hot dentro de La Plaza: portada amplia en movimiento + encuadre */
-.colonia-head{border:1px solid #7c3aed}
+/* Portada amplia en movimiento + encuadre */
 .cover video.cover-video{width:100%;height:100%;object-fit:cover;display:block;background:#000}
 .cover .edit-cover-video{right:12px;bottom:52px}
 .cover .edit-cover-adjust{right:12px;bottom:92px}

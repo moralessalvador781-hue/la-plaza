@@ -454,43 +454,37 @@ check("video de perfil de 1 segundo a 1:39, bucle sin sonido",
   appJs6.includes("de 1 segundo a 1:39") && appJs6.includes("uploadProfileVideo") &&
   appJs6.includes("autoplay muted loop") && appJs6.includes("currentTime>=99"));
 
-// ---------- La Colonia Hot DENTRO de La Plaza: gratis, noticias de amigos ----------
-const col1 = await register("colonia1@test.mx", "Colonia Uno");
+// ---------- Amigos, grupos, avisos, gente cercana y videos de perfil/portada ----------
+const col1 = await register("vecino1@test.mx", "Vecino Uno");
 check("bienvenida: usuario nuevo marcado isNew (agregar a todos)", col1.r2.data.isNew === true);
-const col2 = await register("colonia2@test.mx", "Colonia Dos");
+const col2 = await register("vecino2@test.mx", "Vecino Dos");
 const addAll = await col1.c("/api/friends/add-all", { method: "POST", body: {} });
 check("agregar a todos los registrados de una vez", addAll.status === 200 && addAll.data.sent >= 2);
 const addAll2 = await col1.c("/api/friends/add-all", { method: "POST", body: {} });
 check("agregar a todos no duplica", addAll2.data.sent === 0);
 await col2.c(`/api/friends/${col1.r2.data.user.id}/accept`, { method: "POST", body: {} });
 const colPost = await col2.c("/api/posts", { method: "POST",
-  body: { body: "Noticia de la colonia", colonia: true, adult: true, creatorOnly: true } });
-check("publicar en La Colonia Hot (gratis, nunca adultos ni de suscriptores)", colPost.status === 200);
-const colFeed = await col1.c("/api/feed?section=colonia&scope=friends");
+  body: { body: "Noticia del muro" } });
+check("publicar en el muro", colPost.status === 200);
+const colFeed = await col1.c("/api/feed?scope=friends");
 const colSeen = colFeed.data.posts.find(p => p.id === colPost.data.id);
-check("noticias: publicación del amigo visible completa sin Premium",
-  !!colSeen && colSeen.body === "Noticia de la colonia" && colSeen.colonia === true &&
-  colSeen.adult === false && colSeen.covered === false && !colSeen.creatorId);
-const plazaFeed2 = await col1.c("/api/feed");
-check("la publicación de la colonia no se mezcla en el muro de La Plaza",
-  !plazaFeed2.data.posts.some(p => p.id === colPost.data.id));
-const colFeedPublic = await col1.c("/api/feed?section=colonia&scope=public");
-check("toda la colonia: muro público gratis", colFeedPublic.data.posts.some(p => p.id === colPost.data.id));
+check("publicación del amigo visible en el muro",
+  !!colSeen && colSeen.body === "Noticia del muro" && colSeen.adult === false && colSeen.covered === false);
+const plazaFeed2 = await col1.c("/api/feed?scope=public");
+check("la publicación sale en el muro público",
+  plazaFeed2.data.posts.some(p => p.id === colPost.data.id));
 const colStory = await col2.c("/api/stories", { method: "POST",
-  body: { body: "Historia colonia", colonia: true, adult: true } });
-const colStories = await col1.c("/api/stories?section=colonia");
-check("historias de la colonia visibles y sin adultos",
-  colStories.data.stories.some(s => s.id === colStory.data.id && s.adult === false && s.covered === false));
+  body: { body: "Historia del muro" } });
 const plazaStories = await col1.c("/api/stories");
-check("historia de la colonia no se mezcla en La Plaza",
-  !plazaStories.data.stories.some(s => s.id === colStory.data.id));
+check("historia visible en el muro",
+  plazaStories.data.stories.some(s => s.id === colStory.data.id && s.adult === false && s.covered === false));
 // Grupos, mensajes y avisos compartidos dentro de la misma app
-const colGroup = await col1.c("/api/groups", { method: "POST", body: { name: "Vecinos Hot", description: "grupo colonia" } });
+const colGroup = await col1.c("/api/groups", { method: "POST", body: { name: "Vecinos", description: "grupo de vecinos" } });
 await col2.c(`/api/groups/${colGroup.data.id}/join`, { method: "POST", body: {} });
 const colGroupPost = await col2.c("/api/posts", { method: "POST",
-  body: { body: "Hola grupo colonia", colonia: true, groupId: colGroup.data.id } });
-const colGroupFeed = await col1.c(`/api/feed?section=colonia&groupId=${colGroup.data.id}`);
-check("grupos en La Colonia Hot", colGroupFeed.data.posts.some(p => p.id === colGroupPost.data.id));
+  body: { body: "Hola grupo", groupId: colGroup.data.id } });
+const colGroupFeed = await col1.c(`/api/feed?groupId=${colGroup.data.id}`);
+check("grupos: publicación visible en el grupo", colGroupFeed.data.posts.some(p => p.id === colGroupPost.data.id));
 await col1.c(`/api/messages/${col2.r2.data.user.id}`, { method: "POST", body: { body: "Hola vecino" } });
 const colMsgs = await col2.c(`/api/messages/${col1.r2.data.user.id}`);
 check("mensajes entre amigos", colMsgs.data.messages.some(m => m.body === "Hola vecino"));
@@ -498,8 +492,8 @@ const colAlerts = await col2.c("/api/notifications");
 check("avisos (solicitud de amistad y mensaje)", colAlerts.data.notifications.length >= 1);
 check("aviso de mensaje nuevo", colAlerts.data.notifications.some(n => n.kind === "message"));
 const col1Alerts = await col1.c("/api/notifications");
-check("aviso de publicación nueva del amigo en La Colonia Hot",
-  col1Alerts.data.notifications.some(n => n.kind === "post" && n.body.includes("Colonia Dos") && n.body.includes("La Colonia Hot")));
+check("aviso de publicación nueva del amigo",
+  col1Alerts.data.notifications.some(n => n.kind === "post" && n.body.includes("Vecino Dos") && n.body.includes("La Plaza")));
 check("aviso de historia nueva", col1Alerts.data.notifications.some(n => n.kind === "story"));
 const col1Me = await col1.c("/api/me");
 check("contador de avisos sin leer para la pestaña Avisos", col1Me.data.user.unreadNotifications >= 1);
@@ -530,10 +524,10 @@ check("perfil trae video de portada, encuadre y video de perfil",
   colProfile.data.user.coverZoom === 3 && !!colProfile.data.user.profileVideoMediaId);
 const appJs7 = await fetch(BASE + "/app.js").then(r => r.text()).catch(() => "");
 const css7 = await fetch(BASE + "/styles.css").then(r => r.text()).catch(() => "");
-check("sección 🔥 La Colonia Hot dentro de La Plaza: noticias, gratis, agregar a todos",
-  appJs7.includes("La Colonia Hot") && appJs7.includes("Noticias de mis amigos") &&
-  appJs7.includes("100% gratis") && appJs7.includes("addAllFriends") &&
-  appJs7.includes("welcomeView") && appJs7.includes("Ajusta tu portada") &&
+check("sin La Colonia Hot: ni pestaña ni sección; bienvenida, agregar a todos y portada siguen",
+  !appJs7.includes("La Colonia Hot") && !appJs7.includes("colonia") &&
+  appJs7.includes("addAllFriends") && appJs7.includes("welcomeView") &&
+  appJs7.includes("Ajusta tu portada") &&
   css7.includes("clamp(280px,46vw,400px)") && css7.includes(".cover-editor"));
 
 

@@ -1,7 +1,7 @@
 const app = document.getElementById("app");
 let me = null, view = "feed", lastPosts = {}, scope = "public", chatWith = null, groupOpen = null;
 let profileId = null, profileTab = "posts", searchTerm = "", lastStories = [];
-let feedSection = "plaza", coloniaScope = "friends", nearbyOnly = false;
+let nearbyOnly = false;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 // Sesión guardada en el teléfono: token en localStorage + cookie de 90 días
 // (fundador ~10 años). Al registrarse entra directo y no se cierra al volver.
@@ -87,7 +87,7 @@ window.installApp = async () => {
        <b>3.</b> Toca <b>Agregar</b> y listo: La Plaza queda con su icono en tu teléfono.</p>`
     : `<p style="text-align:left">Toca el menú <b>⋮</b> de tu navegador y elige <b>«Instalar app»</b> o <b>«Agregar a pantalla de inicio»</b>. Queda con su icono en tu teléfono.</p>`;
 };
-const TABS = [["feed","🏠","Muro"],["colonia","🔥","La Colonia Hot"],["dating","💘","Citas"],["swing","🍍","Swingers"],
+const TABS = [["feed","🏠","Muro"],["dating","💘","Citas"],["swing","🍍","Swingers"],
   ["creators","🔞","Creadoras"],["people","👥","Gente"],["groups","🧑‍🤝‍🧑","Grupos"],
   ["messages","💬","Mensajes"],["alerts","🔔","Avisos"],["profile","👤","Perfil"]];
 function shell(inner) {
@@ -113,7 +113,7 @@ window.doSearch = term => { searchTerm = term.trim(); view = "search"; render();
 async function render() {
   try { if (!me) me = (await api("/api/me")).user; } catch { me = null; }
   if (!me) return loginView();
-  ({ feed: feedView, colonia: coloniaView, welcome: welcomeView, dating: datingView, swing: swingView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
+  ({ feed: feedView, welcome: welcomeView, dating: datingView, swing: swingView, creators: creatorsView, people: peopleView, groups: groupsView, messages: messagesView,
      alerts: alertsView, profile: profileView, search: searchView }[view] || feedView)();
 }
 
@@ -122,7 +122,6 @@ function loginView(msg = "") {
   shell(`<h1>La Plaza</h1><p>La red social de los adultos. Publica, haz amigos, únete a grupos y chatea.
     Sin la censura de las demás: el contenido de adultos va marcado y tapado; lo ves 1 segundo gratis y con Premium sin límite.</p>
     <p><b>🎁 2 días gratis de Premium al registrarte</b>, sin tarjeta. Después, $69 al mes los primeros 3 meses y $89 en adelante.</p>
-    <p><b>🔥 La Colonia Hot va dentro de La Plaza y es 100% gratis:</b> noticias de tus amigos, historias, grupos, mensajes y avisos, sin pagar nada.</p>
     <p class="muted">Solo mayores de 18 años · <a href="#" onclick="rulesView();return false">Reglas</a></p>
     ${msg ? `<div class="error">${esc(msg)}</div>` : ""}
     <div class="card"><h2>Entrar o registrarte</h2>
@@ -174,13 +173,13 @@ window.founderClaim = async () => { try { const d = await api("/api/founder/clai
   code: document.getElementById("fcode").value, email: document.getElementById("femail").value, pin: document.getElementById("fpin").value } }); saveToken(d.token); me = d.user; render(); } catch (e) { alert(e.message); } };
 
 
-// ---------- Bienvenida La Colonia Hot: agrega a todos los ya registrados ----------
+// ---------- Bienvenida: agrega a todos los ya registrados ----------
 async function welcomeView() {
   const d = await api("/api/people").catch(() => ({ people: [] }));
   const pending = d.people.filter(u => !u.isFriend && !u.sent && !u.received);
-  shell(`<h1>¡Bienvenido a La Colonia Hot, ${esc(me.name.split(" ")[0])}! 🎉</h1>
+  shell(`<h1>¡Bienvenido a La Plaza, ${esc(me.name.split(" ")[0])}! 🎉</h1>
     <p>Ya hay <b>${d.people.length}</b> vecino${d.people.length === 1 ? "" : "s"} registrado${d.people.length === 1 ? "" : "s"} en La Plaza.
-    Agrégalos a todos como amigos, sin importar de dónde sean, y tus noticias se llenan solas. Es 100% gratis.</p>
+    Agrégalos a todos como amigos, sin importar de dónde sean.</p>
     ${pending.length ? `<button style="width:100%" onclick="addAllFriends()">➕ Agregar a todos (${pending.length})</button>` : ""}
     <div style="margin-top:12px">` +
     (d.people.map(u => `<div class="card person">
@@ -193,9 +192,9 @@ async function welcomeView() {
         : u.sent ? `<span class="muted">Solicitud enviada ✓</span>`
         : `<button class="small" onclick="addFriendWelcome(${u.id})">➕ Agregar</button>`}
     </div>`).join("")
-    || '<div class="card muted">Eres el primero en La Colonia Hot. Invita a tus amigos.</div>') +
+    || '<div class="card muted">Eres el primero en La Plaza. Invita a tus amigos.</div>') +
     `</div>
-    <button class="ghost" style="width:100%" onclick="go('colonia')">Ir a mis noticias 🔥</button>`);
+    <button class="ghost" style="width:100%" onclick="go('feed')">Ir a mi muro 🏠</button>`);
 }
 window.addFriendWelcome = async id => { await api(`/api/friends/${id}/request`, { method: "POST", body: {} }); render(); };
 window.acceptFriendWelcome = async id => { await api(`/api/friends/${id}/accept`, { method: "POST", body: {} }); render(); };
@@ -227,7 +226,7 @@ function postCard(p) { lastPosts[p.id] = p;
       <div onclick="openProfile(${p.authorId})" style="cursor:pointer">${avatar(p.authorName, p.authorPhoto, p.authorId, p.authorProfileVideo)}</div>
       <div class="who">
         <div class="name" onclick="openProfile(${p.authorId})">${esc(p.authorName)} ${p.authorPremium ? '<span class="badge">PREMIUM</span>' : ""}</div>
-        <div class="when">${timeAgo(p.createdAt)}${p.groupName ? " · " + esc(p.groupName) : ""} · ${p.colonia ? "🔥 La Colonia Hot" : "🌎"}${p.adult ? " · 🔞 adultos" : ""}</div>
+        <div class="when">${timeAgo(p.createdAt)}${p.groupName ? " · " + esc(p.groupName) : ""} · 🌎${p.adult ? " · 🔞 adultos" : ""}</div>
       </div>
       ${p.authorId === me.id || me.founder ? `<button class="ghost small" onclick="deletePost(${p.id})">Borrar</button>` : ""}
     </div>
@@ -241,26 +240,13 @@ function postCard(p) { lastPosts[p.id] = p;
       <button class="report" title="Reportar" onclick="reportTarget('post',${p.id})">🚩</button>
     </div><div id="comments-${p.id}"></div></article>`;
 }
-async function coloniaView() { return feedView(true); }
-async function feedView(colonia = false) {
-  feedSection = colonia ? "colonia" : "plaza";
-  const useScope = colonia ? coloniaScope : scope;
-  shell(`<p class="muted">${colonia ? "Cargando tus noticias…" : "Cargando tu muro…"}</p>`);
+async function feedView() {
+  shell(`<p class="muted">Cargando tu muro…</p>`);
   const [feed, stories] = await Promise.all([
-    api(`/api/feed?scope=${useScope}${colonia ? "&section=colonia" : ""}${groupOpen ? "&groupId=" + groupOpen : ""}`),
-    api("/api/stories" + (colonia ? "?section=colonia" : "")).catch(() => ({ stories: [] }))]);
+    api(`/api/feed?scope=${scope}${groupOpen ? "&groupId=" + groupOpen : ""}`),
+    api("/api/stories").catch(() => ({ stories: [] }))]);
   lastStories = stories.stories || [];
   shell(`
-    ${colonia ? `<div class="card colonia-head"><h2 style="margin:0">🔥 La Colonia Hot</h2>
-      <p class="muted" style="margin:6px 0">Tu sección de noticias, como la de siempre y <b>100% gratis</b>:
-      publicaciones de tus amigos, historias, grupos, mensajes y avisos. Sin Premium.</p>
-      <div class="chips">
-        <button class="ghost small" onclick="go('people')">👥 Amigos y gente</button>
-        <button class="ghost small" onclick="addAllFriends()">➕ Agregar a todos</button>
-        <button class="ghost small" onclick="go('groups')">🧑‍🤝‍🧑 Grupos</button>
-        <button class="ghost small" onclick="go('messages')">💬 Mensajes</button>
-        <button class="ghost small" onclick="go('alerts')">🔔 Avisos</button>
-      </div></div>` : ""}
     <input id="storyFile" type="file" accept="image/*,video/*" style="display:none" onchange="publishStoryFile(this)">
     <div class="stories">
       <div class="story create" onclick="document.getElementById('storyFile').click()">
@@ -281,8 +267,8 @@ async function feedView(colonia = false) {
       <input id="postFile" type="file" accept="image/*,video/*" style="display:none"
         onchange="document.getElementById('fileName').textContent=this.files[0]?'📎 '+this.files[0].name:''">
       <div id="fileName" class="muted"></div>
-      ${colonia ? "" : `<label class="check"><input type="checkbox" id="postAdult"><span>🔞 Es contenido de adultos (va tapado: gratis ven 1 segundo una vez, Premium sin límite)</span></label>
-      <label class="check"><input type="checkbox" id="postCreator"><span>💎 Solo para mis suscriptores (${me.founder ? "fundador: recibes el 100%, sin comisión" : "creadoras verificadas: tú recibes 79%"})</span></label>`}
+      <label class="check"><input type="checkbox" id="postAdult"><span>🔞 Es contenido de adultos (va tapado: gratis ven 1 segundo una vez, Premium sin límite)</span></label>
+      <label class="check"><input type="checkbox" id="postCreator"><span>💎 Solo para mis suscriptores (${me.founder ? "fundador: recibes el 100%, sin comisión" : "creadoras verificadas: tú recibes 79%"})</span></label>
       <div class="opts">
         <button class="ghost small" onclick="document.getElementById('postFile').click()">🖼️ Foto/video</button>
         <button class="ghost small" onclick="publishStory()">⏱️ Historia 24 h</button>
@@ -290,19 +276,14 @@ async function feedView(colonia = false) {
         <button onclick="publish()">Publicar</button>
       </div>
     </div>
-    <div class="chips">${colonia
-      ? `<button class="${coloniaScope === "friends" ? "" : "ghost"} small" onclick="coloniaScope='friends';render()">📰 Noticias de mis amigos</button>
-         <button class="${coloniaScope === "public" ? "" : "ghost"} small" onclick="coloniaScope='public';render()">🌎 Toda la colonia</button>`
-      : `<button class="${scope === "public" ? "" : "ghost"} small" onclick="scope='public';render()">🌎 Muro público</button>
-         <button class="${scope === "friends" ? "" : "ghost"} small" onclick="scope='friends';render()">👥 Mis amigos</button>`}</div>
-    ${feed.posts.map(postCard).join("") || (colonia
-      ? '<div class="card center muted">Todavía no hay noticias. Agrega amigos y publica la primera.</div>'
-      : '<div class="card center muted">Todavía no hay publicaciones. Sé el primero.</div>')}`);
+    <div class="chips">
+      <button class="${scope === "public" ? "" : "ghost"} small" onclick="scope='public';render()">🌎 Muro público</button>
+      <button class="${scope === "friends" ? "" : "ghost"} small" onclick="scope='friends';render()">👥 Mis amigos</button></div>
+    ${feed.posts.map(postCard).join("") || '<div class="card center muted">Todavía no hay publicaciones. Sé el primero.</div>'}`);
 }
 window.publish = async () => {
   try { const file = document.getElementById("postFile").files[0];
     await api("/api/posts", { method: "POST", body: { body: document.getElementById("postBody").value,
-      colonia: feedSection === "colonia",
       adult: document.getElementById("postAdult")?.checked === true,
       creatorOnly: document.getElementById("postCreator")?.checked === true, groupId: groupOpen,
       dataUrl: file ? await fileToDataUrl(file) : null } }); render();
@@ -311,9 +292,8 @@ window.publish = async () => {
 window.publishStory = async () => {
   try { const file = document.getElementById("postFile").files[0];
     await api("/api/stories", { method: "POST", body: { body: document.getElementById("postBody").value,
-      colonia: feedSection === "colonia",
       adult: document.getElementById("postAdult")?.checked === true, dataUrl: file ? await fileToDataUrl(file) : null } });
-    view = feedSection === "colonia" ? "colonia" : "feed"; await render(); window.scrollTo({ top: 0, behavior: "smooth" });
+    view = "feed"; await render(); window.scrollTo({ top: 0, behavior: "smooth" });
     alert("✅ Historia publicada. Se ve arriba en el muro por 24 horas.");
   } catch (e) { alert(e.message); }
 };
@@ -323,10 +303,9 @@ window.publishStoryFile = async input => {
   try {
     await api("/api/stories", { method: "POST", body: {
       body: document.getElementById("postBody")?.value || "",
-      colonia: feedSection === "colonia",
       adult: document.getElementById("postAdult")?.checked === true,
       dataUrl: await fileToDataUrl(file) } });
-    view = feedSection === "colonia" ? "colonia" : "feed"; await render(); window.scrollTo({ top: 0, behavior: "smooth" });
+    view = "feed"; await render(); window.scrollTo({ top: 0, behavior: "smooth" });
     alert("✅ Historia publicada. Se ve arriba en el muro por 24 horas.");
   } catch (e) { alert("No se pudo publicar la historia: " + e.message); }
   finally { input.value = ""; }
@@ -448,7 +427,7 @@ window.shareLocation = () => {
       body: { lat: pos.coords.latitude, lng: pos.coords.longitude } });
       nearbyOnly = true; alert("✅ Ubicación guardada (redondeada a ~1 km)."); render();
     } catch (e) { alert(e.message); }
-  }, () => alert("No diste permiso de ubicación. Puedes seguir usando La Colonia Hot sin compartirla."));
+  }, () => alert("No diste permiso de ubicación. Puedes seguir usando La Plaza sin compartirla."));
 };
 window.addFriend = async id => { await api(`/api/friends/${id}/request`, { method: "POST", body: {} }); render(); };
 window.acceptFriend = async id => { await api(`/api/friends/${id}/accept`, { method: "POST", body: {} }); render(); };
@@ -457,7 +436,7 @@ window.blockUser = async id => { if (confirm("¿Bloquear a esta persona? No la v
 
 // ---------- Grupos ----------
 async function groupsView() {
-  if (groupOpen) { const col = feedSection === "colonia"; view = col ? "colonia" : "feed"; return feedView(col); }
+  if (groupOpen) { view = "feed"; return feedView(); }
   const d = await api("/api/groups");
   shell(`<h2>Grupos</h2><div class="card"><input id="gName" placeholder="Nombre del grupo">
     <input id="gDesc" placeholder="¿De qué es?"><button onclick="createGroup()">Crear grupo</button></div>` +
@@ -811,7 +790,7 @@ window.editProfileView = () => {
         ${MONTHS.map((m, i) => `<option value="${i + 1}" ${me.birthdayMonth === i + 1 ? "selected" : ""}>${m}</option>`).join("")}</select>
     </div>
     <button id="saveProfileBtn" style="width:100%" onclick="saveProfile()">Guardar cambios</button>
-    <p class="muted center">Tu nombre, fotos y videos se actualizan al instante en el muro, La Colonia Hot, Citas, Swingers y Creadoras.</p>
+    <p class="muted center">Tu nombre, fotos y videos se actualizan al instante en el muro, Citas, Swingers y Creadoras.</p>
     <button class="ghost" style="width:100%" onclick="render()">Cancelar</button>
     </div>`);
 };

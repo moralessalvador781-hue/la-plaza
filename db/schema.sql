@@ -180,9 +180,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS birthday_month INT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_video_media_id INT REFERENCES media(id);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_video_duration_seconds DOUBLE PRECISION;
 
--- La Colonia Hot DENTRO de La Plaza: red social 100% gratis (muro propio,
--- historias propias, sin adultos ni Premium). Portada amplia con video
--- ajustable según la toma y gente cercana con GPS redondeado.
+-- Portada amplia con video ajustable según la toma y gente cercana
+-- con GPS redondeado.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS cover_video_media_id INT REFERENCES media(id);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS cover_video_duration_seconds DOUBLE PRECISION;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS cover_pos_x DOUBLE PRECISION NOT NULL DEFAULT 50;
@@ -191,8 +190,6 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS cover_zoom DOUBLE PRECISION NOT NULL 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS location_updated_at TIMESTAMPTZ;
-ALTER TABLE posts ADD COLUMN IF NOT EXISTS colonia BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE stories ADD COLUMN IF NOT EXISTS colonia BOOLEAN NOT NULL DEFAULT FALSE;
 
 
 -- Mensaje a todos del fundador: llega como aviso y mensaje, pero NO abre

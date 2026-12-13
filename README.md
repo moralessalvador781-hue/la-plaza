@@ -2,17 +2,10 @@
 
 Red social tipo Facebook, propia: muro público y de amigos, publicaciones
 con foto/video, me gusta, comentarios, compartir, historias 24 h, grupos,
-amigos (solicitud/aceptar), mensajes privados entre amigos, notificaciones
+amigos (solicitud/aceptar, bienvenida «Agregar a todos»), gente cercana
+con GPS redondeado, video de perfil de 1 segundo a 1:39, portada amplia
+con video ajustable según la toma, mensajes privados entre amigos, notificaciones
 en la app y push web, PWA instalable, español, teléfono primero.
-
-## 🔥 La Colonia Hot (dentro de La Plaza, 100% gratis)
-Sección social gratuita para todos los registrados, como Facebook: noticias
-con publicaciones de amigos (o de toda la colonia), historias propias 24 h,
-agregarse como amigos (bienvenida «Agregar a todos» al registrarse), grupos,
-mensajes, avisos, gente cercana con GPS redondeado, video de perfil de
-1 segundo a 1:39 y portada amplia con video ajustable según la toma
-(arrastrar + zoom). Sin adultos ni Premium en esta sección; La Plaza sigue
-con su Premium, Citas, Swingers y Creadoras.
 
 ## Reglas firmes (acordadas)
 - **Solo 18+**: registro correo + código con fecha de nacimiento obligatoria;

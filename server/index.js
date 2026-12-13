@@ -138,7 +138,7 @@ async function notify(userId, kind, body, link = "") {
 // Avisos de publicaciones e historias nuevas: a amigos (y miembros del
 // grupo o suscriptores si aplica), dentro de la app y push si hay llaves
 // VAPID. Sin filtrar contenido: solo quién publicó y dónde.
-async function notifyNewContent(author, { colonia = false, groupId = null, creatorOnly = false, story = false } = {}) {
+async function notifyNewContent(author, { groupId = null, creatorOnly = false, story = false } = {}) {
   const blocked = await blockedIds(author.id);
   let rows;
   if (creatorOnly) {
@@ -151,7 +151,7 @@ async function notifyNewContent(author, { colonia = false, groupId = null, creat
       FROM friendships WHERE status='accepted' AND (requester_id=$1 OR addressee_id=$1)`,
       [author.id])).rows;
   }
-  const where = groupId ? "en un grupo" : colonia ? "en La Colonia Hot 🔥" : "en La Plaza";
+  const where = groupId ? "en un grupo" : "en La Plaza";
   const body = story ? `${author.name} subió una historia nueva ${where}.`
     : creatorOnly ? `${author.name} publicó contenido nuevo para sus suscriptores.`
     : `${author.name} hizo una publicación nueva ${where}.`;
@@ -159,7 +159,7 @@ async function notifyNewContent(author, { colonia = false, groupId = null, creat
   for (const r of rows) {
     if (r.id === author.id || blocked.includes(r.id) || seen.has(r.id)) continue;
     seen.add(r.id);
-    await notify(r.id, story ? "story" : "post", body, colonia ? "colonia" : "feed");
+    await notify(r.id, story ? "story" : "post", body, "feed");
   }
 }
 
@@ -538,7 +538,7 @@ function postView(p, viewer) {
     authorPremium: p.author_premium_until && new Date(p.author_premium_until) > new Date(),
     groupId: p.group_id, groupName: p.group_name, body: canSee ? p.body : "",
     mediaId: canSee ? p.media_id : null, mediaMime: p.media_mime, adult, covered: adult && !canSee,
-    colonia: !!p.colonia, sharedPostId: p.shared_post_id, creatorId: p.creator_id || null, creatorCode: p.creator_code || null, creatorPrice: p.creator_price || null, subscribed: !!p.subscribed, previewUsed: !!p.preview_used, likes: Number(p.likes || 0), comments: Number(p.comments || 0),
+    sharedPostId: p.shared_post_id, creatorId: p.creator_id || null, creatorCode: p.creator_code || null, creatorPrice: p.creator_price || null, subscribed: !!p.subscribed, previewUsed: !!p.preview_used, likes: Number(p.likes || 0), comments: Number(p.comments || 0),
     likedByMe: !!p.liked_by_me, createdAt: p.created_at };
 }
 const POST_SQL = `SELECT p.*, u.name AS author_name, u.photo_media_id AS author_photo, u.profile_video_media_id AS author_profile_video,
@@ -562,9 +562,6 @@ app.get("/api/feed", requireUser, async (req, res) => {
       FROM friendships WHERE status='accepted' AND (requester_id=$1 OR addressee_id=$1)))`;
   }
   if (req.query.groupId) { params.push(Number(req.query.groupId)); sql += ` AND p.group_id=$${params.length}`; }
-  else if (req.query.section === "colonia")
-    sql += " AND p.colonia=TRUE AND p.adult=FALSE AND p.creator_id IS NULL";
-  else sql += " AND COALESCE(p.colonia,FALSE)=FALSE";
   sql += " ORDER BY p.created_at DESC LIMIT 50";
   const rows = (await q(sql, params)).rows;
   for (const p of rows) {
@@ -609,9 +606,8 @@ app.post("/api/posts/:id/preview", requireUser, async (req, res) => {
 app.post("/api/posts", requireUser, async (req, res) => {
   try {
     const body = clean(req.body.body, 2000);
-    const colonia = req.body.colonia === true;
-    const creatorOnly = !colonia && req.body.creatorOnly === true;
-    const adult = !colonia && (creatorOnly || req.body.adult === true);
+    const creatorOnly = req.body.creatorOnly === true;
+    const adult = creatorOnly || req.body.adult === true;
     if (creatorOnly) {
       const cr = (await q("SELECT * FROM creators WHERE user_id=$1", [req.user.id])).rows[0];
       if (!cr || cr.verification_status !== "approved")
@@ -625,10 +621,10 @@ app.post("/api/posts", requireUser, async (req, res) => {
     let mediaId = null;
     if (req.body.dataUrl) mediaId = await saveMedia(req.user.id, req.body.dataUrl, adult);
     if (!body && !mediaId) return res.status(400).json({ error: "Escribe algo o sube una foto o video." });
-    const p = (await q(`INSERT INTO posts (author_id,group_id,body,media_id,adult,creator_id,colonia)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-      [req.user.id, groupId, body, mediaId, adult, creatorOnly ? req.user.id : null, colonia])).rows[0];
-    await notifyNewContent(req.user, { colonia, groupId, creatorOnly });
+    const p = (await q(`INSERT INTO posts (author_id,group_id,body,media_id,adult,creator_id)
+      VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+      [req.user.id, groupId, body, mediaId, adult, creatorOnly ? req.user.id : null])).rows[0];
+    await notifyNewContent(req.user, { groupId, creatorOnly });
     res.json({ ok: true, id: p.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -665,10 +661,10 @@ app.post("/api/posts/:id/share", requireUser, async (req, res) => {
   const id = Number(req.params.id);
   const post = (await q("SELECT * FROM posts WHERE id=$1 AND hidden=FALSE", [id])).rows[0];
   if (!post) return res.status(404).json({ error: "Publicación no encontrada." });
-  const p = (await q(`INSERT INTO posts (author_id,body,media_id,adult,shared_post_id,colonia)
-    VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
-    [req.user.id, clean(req.body.body, 500) || "Compartió una publicación", post.media_id, post.adult, id, !!post.colonia])).rows[0];
-  await notifyNewContent(req.user, { colonia: !!post.colonia });
+  const p = (await q(`INSERT INTO posts (author_id,body,media_id,adult,shared_post_id)
+    VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+    [req.user.id, clean(req.body.body, 500) || "Compartió una publicación", post.media_id, post.adult, id])).rows[0];
+  await notifyNewContent(req.user, {});
   res.json({ ok: true, id: p.id });
 });
 app.delete("/api/posts/:id", requireUser, async (req, res) => {
@@ -685,7 +681,6 @@ app.get("/api/stories", requireUser, async (req, res) => {
     JOIN users u ON u.id=s.author_id LEFT JOIN media m ON m.id=s.media_id
     WHERE s.created_at > now()-interval '24 hours' AND u.suspended=FALSE
       AND s.author_id NOT IN ${notIn(blocked)}
-      AND ${req.query.section === "colonia" ? "s.colonia=TRUE AND s.adult=FALSE" : "COALESCE(s.colonia,FALSE)=FALSE"}
     ORDER BY (s.author_id=$1) DESC, s.created_at DESC LIMIT 100`, [req.user.id])).rows;
   res.json({ stories: rows.map(s => {
     const canSee = !s.adult || isPremium(req.user) || s.author_id === req.user.id;
@@ -698,15 +693,14 @@ app.get("/api/stories", requireUser, async (req, res) => {
 });
 app.post("/api/stories", requireUser, async (req, res) => {
   try {
-    const colonia = req.body.colonia === true;
-    const adult = !colonia && req.body.adult === true;
+    const adult = req.body.adult === true;
     let mediaId = null;
     if (req.body.dataUrl) mediaId = await saveMedia(req.user.id, req.body.dataUrl, adult);
     const body = clean(req.body.body, 300);
     if (!body && !mediaId) return res.status(400).json({ error: "Escribe algo o sube una foto." });
-    const s = (await q("INSERT INTO stories (author_id,media_id,body,adult,colonia) VALUES ($1,$2,$3,$4,$5) RETURNING id",
-      [req.user.id, mediaId, body, adult, colonia])).rows[0];
-    await notifyNewContent(req.user, { colonia, story: true });
+    const s = (await q("INSERT INTO stories (author_id,media_id,body,adult) VALUES ($1,$2,$3,$4) RETURNING id",
+      [req.user.id, mediaId, body, adult])).rows[0];
+    await notifyNewContent(req.user, { story: true });
     res.json({ ok: true, id: s.id });
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
@@ -725,14 +719,14 @@ app.get("/api/people", requireUser, async (req, res) => {
   const meRow = (await q("SELECT lat,lng FROM users WHERE id=$1", [req.user.id])).rows[0];
   const people = rows.map(u => ({ ...pubUser(u), isFriend: !!u.is_friend, sent: !!u.sent, received: !!u.received,
     distanceKm: (meRow?.lat != null && u.lat != null)
-      ? coloniaDistanceKm(meRow.lat, meRow.lng, u.lat, u.lng) : null }));
+      ? nearbyDistanceKm(meRow.lat, meRow.lng, u.lat, u.lng) : null }));
   if (req.query.nearby === "1")
     people.sort((a, b) => (a.distanceKm ?? 1e9) - (b.distanceKm ?? 1e9));
   res.json({ people, hasLocation: meRow?.lat != null });
 });
-// Gente cercana en La Colonia Hot: GPS opcional, redondeado a ~1 km.
-const coloniaRound = (v) => Math.round(Number(v) * 100) / 100;
-const coloniaDistanceKm = (aLat, aLng, bLat, bLng) => {
+// Gente cercana: GPS opcional, redondeado a ~1 km.
+const roundNearbyCoord = (v) => Math.round(Number(v) * 100) / 100;
+const nearbyDistanceKm = (aLat, aLng, bLat, bLng) => {
   const R = 6371, rad = d => d * Math.PI / 180;
   const dLat = rad(bLat - aLat), dLng = rad(bLng - aLng);
   const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(dLng / 2) ** 2;
@@ -743,10 +737,10 @@ app.post("/api/me/location", requireUser, async (req, res) => {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180)
     return res.status(400).json({ error: "Ubicación no válida." });
   await q("UPDATE users SET lat=$2, lng=$3, location_updated_at=now() WHERE id=$1",
-    [req.user.id, coloniaRound(lat), coloniaRound(lng)]);
+    [req.user.id, roundNearbyCoord(lat), roundNearbyCoord(lng)]);
   res.json({ ok: true });
 });
-// Bienvenida de La Colonia Hot: agregar a TODOS los ya registrados,
+// Bienvenida: agregar a TODOS los ya registrados,
 // sin importar de dónde sean, con un solo botón. Sin duplicar.
 app.post("/api/friends/add-all", requireUser, async (req, res) => {
   const blocked = await blockedIds(req.user.id);
