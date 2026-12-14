@@ -505,7 +505,10 @@ app.get("/media/:id", requireUser, async (req, res) => {
   }
   const aStart = Math.floor(start / 3) * 3;
   const aEnd = Math.ceil((end + 1) / 3) * 3;
-  const slice = (await q("SELECT substring(data from $2 for $3) AS part FROM media WHERE id=$1",
+  // OJO: substring(data from $2 for $3) en Postgres real se lee como
+  // SIMILAR (patrón + escape) y truena con "invalid escape string";
+  // pg-mem lo aceptaba y la prueba no lo cachó. Forma de función + cast.
+  const slice = (await q("SELECT substring(data, $2::int, $3::int) AS part FROM media WHERE id=$1",
     [media.id, aStart / 3 * 4 + 1, (aEnd - aStart) / 3 * 4])).rows[0]?.part || "";
   const buf = Buffer.from(slice, "base64").subarray(start - aStart, start - aStart + (end - start + 1));
   if (partial) {
